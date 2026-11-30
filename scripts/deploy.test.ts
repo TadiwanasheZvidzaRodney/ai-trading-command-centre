@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,6 +35,30 @@ function validValues() {
 }
 
 describe('deployment configuration', () => {
+  it('keeps test files out of the web build while typechecking them separately', () => {
+    const listFiles = (config: string): string => execFileSync(
+      process.execPath,
+      [
+        path.join(root, 'node_modules/typescript/bin/tsc'),
+        '-p',
+        path.join(root, config),
+        '--listFilesOnly',
+        '--incremental',
+        'false',
+      ],
+      { cwd: root, encoding: 'utf8' },
+    );
+    const buildFiles = listFiles('apps/web/tsconfig.json').replaceAll('\\', '/');
+    expect(buildFiles).toContain('/apps/web/src/app/copilot/page.tsx');
+    expect(buildFiles.split('\n').filter((file) =>
+      /\/apps\/web\/.*\.(test|spec)\.[cm]?tsx?$/.test(file),
+    )).toEqual([]);
+
+    const testFiles = listFiles('apps/web/tsconfig.test.json').replaceAll('\\', '/');
+    expect(testFiles).toContain('/apps/web/src/components/AIAnalysisReport.test.ts');
+    expect(testFiles).toContain('/apps/web/src/lib/hooks.test.ts');
+  });
+
   it('lists every runtime schema variable except Render-provided PORT', () => {
     const missing = Object.keys(envSchema.shape).filter(
       (key) => key !== 'PORT' && !Object.hasOwn(values, key),
