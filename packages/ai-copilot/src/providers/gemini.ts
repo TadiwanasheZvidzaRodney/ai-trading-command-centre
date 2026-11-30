@@ -4,14 +4,17 @@ import { BaseAIProvider } from './base.js';
 export class GeminiProvider extends BaseAIProvider {
   name = 'gemini';
   private apiKey: string;
-  private baseUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-pro:generateContent';
+  private baseUrl: string;
+  private readonly timeoutMs: number;
 
-  constructor(apiKey: string) {
+  constructor(apiKey: string, model = 'gemini-1.5-pro', timeoutMs = 60_000) {
     super();
     if (!apiKey || apiKey.trim().length === 0) {
       throw new Error('GEMINI_API_KEY is required but not provided');
     }
     this.apiKey = apiKey;
+    this.timeoutMs = timeoutMs;
+    this.baseUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   }
 
   async available(): Promise<boolean> {
@@ -47,6 +50,7 @@ export class GeminiProvider extends BaseAIProvider {
             },
           ],
         }),
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
 
       if (!response.ok) {
@@ -95,6 +99,7 @@ export class GeminiProvider extends BaseAIProvider {
           contents: [{ parts: [{ text: 'Test' }] }],
           generationConfig: { temperature: 0.1, maxOutputTokens: 10 },
         }),
+        signal: AbortSignal.timeout(Math.min(this.timeoutMs, 10_000)),
       });
 
       const latency = Date.now() - start;

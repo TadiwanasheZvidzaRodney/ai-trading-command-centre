@@ -33,6 +33,9 @@ import { registerTechnicalRoutes } from './technical/routes.js';
 import { MongoTaskStore, type TaskStore } from './tasks/repository.js';
 import { registerTaskRoutes } from './tasks/routes.js';
 import { registerCopilotRoutes, type AIAnalysisService } from './copilot/routes.js';
+import { CopilotAnalysisService } from './copilot/service.js';
+import { MongoCopilotAnalysisStore } from './copilot/store.js';
+import { AnalysisSnapshotService } from './technical/snapshot.js';
 import { registerPaperTradingRoutes } from './paper-trading/routes.js';
 import { PaperTradingService } from './paper-trading/service.js';
 import { startPaperTradingScheduler } from './paper-trading/scheduler.js';
@@ -174,6 +177,23 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
       },
     });
 
+  const analysisSnapshots = new AnalysisSnapshotService(marketData);
+  const aiAnalysis =
+    options.aiAnalysis ??
+    new CopilotAnalysisService({
+      env,
+      marketData,
+      calendar,
+      news,
+      snapshots: analysisSnapshots,
+      store: db.db ? new MongoCopilotAnalysisStore(db.db) : undefined,
+      logger: {
+        info: (context, message) => app.log.info(context, message),
+        warn: (context, message) => app.log.warn(context, message),
+        error: (context, message) => app.log.error(context, message),
+      },
+    });
+
   await app.register(cookie, { secret: env.SESSION_SECRET });
 
   await app.register(helmet, {
@@ -214,12 +234,13 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
   }
 
   await registerAuth(app, { env, db });
-  await registerHealthRoutes(app, { env, db, marketData, news, calendar, aiAnalysis: options.aiAnalysis });
+  await registerHealthRoutes(app, { env, db, marketData, news, calendar, aiAnalysis });
   await registerAuthRoutes(app, { env, db });
   await registerMarketRoutes(app, { marketData });
-  await registerTechnicalRoutes(app, { marketData });
+  await registerTechnicalRoutes(app, { marketData, snapshots: analysisSnapshots });
   await registerTaskRoutes(app, { store: taskStore });
   await registerIntelligenceRoutes(app, { news, calendar });
+  await registerCopilotRoutes(app, { aiAnalysis });
   if (db.db) {
     await registerBacktestRoutes(app, { db: db.db, marketData });
     const paperTrading = new PaperTradingService({
@@ -258,9 +279,6 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
         stopScheduler();
       });
     }
-  }
-  if (options.aiAnalysis) {
-    await registerCopilotRoutes(app, { aiAnalysis: options.aiAnalysis });
   }
   await registerSystemRoutes(app, { env });
 

@@ -1,0 +1,50 @@
+# Authoritative paper-risk decisions
+
+Every paper action that creates or changes contingent/open exposure is approved
+from persisted server state and the shared risk gate in
+`apps/api/src/paper-trading/risk-gate.ts`.
+
+## Exposure-changing actions
+
+- **Market order creation:** uses a fresh validated server quote for the planned
+  fill, marks current positions, loads persisted cash/equity/daily P&L/orders,
+  kill switch and calendar status, then evaluates the risk gate before writing.
+- **Limit order creation:** validates at the requested limit and reserves its
+  pending risk and position slot. A limit price is an order instruction, not a
+  claimed market fill.
+- **Limit fill:** requires a server quote that has reached the limit. It reloads
+  account state, marks current positions, refreshes the kill switch/calendar,
+  excludes only that pending order from existing exposure, and re-runs risk at
+  the actual server-derived fill price. Limit fills cannot execute worse than
+  their limit and do not receive adverse slippage beyond it.
+- **Pending order modification:** stop, target, or quantity changes are
+  revalidated against live spread and current persisted state. The old order is
+  excluded and the updated proposal is checked as new exposure. Quantities must
+  be exact supported lot increments.
+- **Position closure/stop evaluation:** prices are server-derived; these actions
+  reduce exposure and do not accept a client price. Client-supplied quotes or
+  closes are rejected by strict request schemas.
+- **Plan preview:** client-provided balances, losses, positions and orders are no
+  longer accepted. Preview risk uses the server's quote, account and exposures.
+
+## Gates
+
+The server blocks a new/changed exposure for stale/unavailable valuation,
+unavailable or delayed/proxy quotes, event-calendar unavailability, active kill
+switch, invalid stop/target geometry, unsupported lot sizes, excessive spread,
+event blackout, same-direction correlation, leverage, per-trade risk, projected
+daily loss, total open **plus pending** risk, position count, or minimum R:R.
+Missing event data is not treated as an event-free calendar. Per-trade and
+reserved open risk include estimated entry and exit commissions; immediate
+market entry commission is also projected against today's daily-loss limit.
+Price risk and commissions remain distinct in persisted accounting.
+
+The position-size preview rounds down to the instrument lot step. Order
+auto-sizing reserves round-trip commissions before selecting a quantity; an
+explicit invalid quantity is rejected rather than rounded into a larger trade.
+
+## Known boundary
+
+Risk checks now run on every supported create/fill/modify operation. Transaction
+serialization and lifecycle recovery are being implemented separately; never
+enable live brokerage based on the paper risk gate. This code remains paper-only.

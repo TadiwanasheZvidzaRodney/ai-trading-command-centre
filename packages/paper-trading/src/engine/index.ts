@@ -1,5 +1,4 @@
-import Decimal from 'decimal.js';
-import type { RiskConfig } from '@atc/shared';
+import { reconcileAccount, round, toIso, type CostModel, type RiskConfig } from '@atc/shared';
 import type {
   PaperOrderInput,
   PaperOrder,
@@ -16,7 +15,7 @@ import { PnLCalculator } from './pnl-calculator.js';
 
 /**
  * Paper Trading Engine: Main orchestrator for simulated trading.
- * 
+ *
  * Features:
  * - Order management (submit, modify, cancel, execute)
  * - Position tracking (open, update, close)
@@ -32,18 +31,19 @@ export class PaperTradingEngine {
   private positionTracker: PositionTracker;
   private orderExecutor: OrderExecutor;
   private pnlCalculator: PnLCalculator;
-  private dailyResetAt: string = '';
+  private peakEquity: number;
 
-  constructor(
-    riskConfig: RiskConfig,
-    private readonly pipSize: Record<string, number>,
-  ) {
+  constructor(riskConfig: RiskConfig, pipSize: Record<string, number>, costModel?: CostModel) {
     this.balance = riskConfig.startingBalance;
     this.startingBalance = riskConfig.startingBalance;
+    this.peakEquity = this.startingBalance;
     this.positionTracker = new PositionTracker();
     this.orderExecutor = new OrderExecutor(riskConfig, pipSize);
+    if (costModel) {
+      this.orderExecutor.setCommission(costModel.commissionPerLot);
+      this.orderExecutor.setSlippage(costModel.slippagePips);
+    }
     this.pnlCalculator = new PnLCalculator();
-    this.dailyResetAt = new Date().toISOString().slice(0, 10);
   }
 
   /**
@@ -89,6 +89,8 @@ export class PaperTradingEngine {
 
       // Auto-open position
       const position = this.positionTracker.openPosition(executedOrder);
+      this.positionTracker.updatePosition(position.id, order.side === 'buy' ? bid : ask);
+      this.updateBalance();
 
       return {
         success: true,
@@ -177,31 +179,45 @@ export class PaperTradingEngine {
    * Close a position.
    */
   closePosition(request: ClosureRequest): ClosureResult {
+    const position = this.positionTracker.getPosition(request.positionId);
     const result = this.positionTracker.closePosition(
       request.positionId,
       request.closePrice,
       request.reason,
       request.timestamp,
-      0, // spreadAtEntry - would need to be tracked from order
-      0, // slippage - would need to be tracked
-      0, // commission - would need to be tracked
+      position?.spreadAtEntry ?? 0,
+      0, // closePrice is already an execution price
+      position?.entryCommission ?? 0, // same per-side fee model frozen on entry
       request.notes,
     );
 
     if (result.success && result.closedTrade) {
       this.updateBalance();
+      const trade = result.closedTrade;
+      const order = this.orders.get(trade.orderId);
+      if (order)
+        Object.assign(order, {
+          status: 'closed',
+          exitPrice: trade.exitPrice,
+          closedAt: trade.closedAt,
+          pnl: trade.netPnL,
+          rMultiple: trade.rMultiple,
+          closeReason: trade.closeReason,
+        });
     }
 
     return result;
   }
 
   /**
-   * Update balance based on closed trades and unrealized P&L.
+   * Cash balance excludes marked P&L, but includes entry fees already paid.
    */
   private updateBalance(): void {
     const realizedPnL = this.positionTracker.getTotalRealizedPnL();
-    const unrealizedPnL = this.positionTracker.getTotalUnrealizedPnL();
-    this.balance = new Decimal(this.startingBalance).plus(realizedPnL).plus(unrealizedPnL).toNumber();
+    const openFees = this.positionTracker
+      .getOpenPositions()
+      .reduce((sum, p) => sum + p.entryCommission, 0);
+    this.balance = reconcileAccount(this.startingBalance, realizedPnL, openFees, 0).balance;
   }
 
   /**
@@ -217,26 +233,34 @@ export class PaperTradingEngine {
       this.balance,
     );
 
-    const realizedPnL = this.positionTracker.getTotalRealizedPnL();
     const unrealizedPnL = this.positionTracker.getTotalUnrealizedPnL();
-    const totalPnL = new Decimal(realizedPnL).plus(unrealizedPnL).toNumber();
+    const equity = round(this.balance + unrealizedPnL);
+    const totalPnL = round(equity - this.startingBalance);
     const totalPnLPct = (totalPnL / this.startingBalance) * 100;
 
     // Calculate daily P&L
-    const today = timestamp.slice(0, 10);
-    const dailyTrades = this.positionTracker.getClosedTradesForDate(today);
-    const dailyRealizedPnL = dailyTrades.reduce((sum, t) => sum + t.netPnL, 0);
-    const dailyPnL = new Decimal(dailyRealizedPnL).plus(unrealizedPnL).toNumber();
+    const today = toIso(timestamp).slice(0, 10);
+    const onDate = (value: string): boolean => toIso(value).slice(0, 10) === today;
+    const openPositions = this.positionTracker.getOpenPositions();
+    const dailyPnL = round(
+      closedTrades.reduce(
+        (sum, trade) =>
+          sum -
+          (onDate(trade.openedAt) ? (trade.entryCommission ?? 0) : 0) +
+          (onDate(trade.closedAt) ? trade.grossPnL - (trade.exitCommission ?? 0) : 0),
+        0,
+      ) - openPositions.reduce((sum, p) => sum + (onDate(p.openedAt) ? p.entryCommission : 0), 0),
+    );
     const dailyPnLPct = (dailyPnL / this.startingBalance) * 100;
 
-    const drawdown = this.pnlCalculator.calculateDrawdown(this.balance, this.startingBalance);
+    this.peakEquity = Math.max(this.peakEquity, equity);
+    const drawdown = this.pnlCalculator.calculateDrawdown(equity, this.peakEquity);
 
-    const openPositions = this.positionTracker.getOpenPositions();
     const openOrders = Array.from(this.orders.values()).filter((o) => o.status === 'pending');
 
     return {
       timestamp,
-      equity: this.balance,
+      equity,
       balance: this.balance,
       startingBalance: this.startingBalance,
       totalPnL,
@@ -323,6 +347,7 @@ export class PaperTradingEngine {
   reset(newStartingBalance: number = this.startingBalance): void {
     this.balance = newStartingBalance;
     this.startingBalance = newStartingBalance;
+    this.peakEquity = newStartingBalance;
     this.orders.clear();
     this.orderIdempotency.clear();
     this.positionTracker.reset();

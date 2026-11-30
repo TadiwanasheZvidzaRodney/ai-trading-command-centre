@@ -144,6 +144,7 @@ describe('candle normalisation', () => {
       low: 99,
       close: 104,
       volume: 10,
+      complete: true,
     });
   });
 

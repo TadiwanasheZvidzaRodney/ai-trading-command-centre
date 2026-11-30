@@ -215,6 +215,14 @@ export const envSchema = z
       }
     }
 
+    if (env.AI_PROVIDER === 'openai-compatible' && !env.AI_BASE_URL) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'AI_BASE_URL is required for the OpenAI-compatible provider (for example https://api.openai.com/v1)',
+        path: ['AI_BASE_URL'],
+      });
+    }
+
     if (env.AI_PROVIDER === 'ollama' && !env.AI_MODEL) {
       ctx.addIssue({
         code: 'custom',

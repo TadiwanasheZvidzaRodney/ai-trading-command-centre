@@ -86,4 +86,15 @@ describe('environment validation', () => {
     expect(() => createEnv({ ...base, AI_PROVIDER: 'gemini' })).toThrow(/AI_API_KEY/);
     expect(() => createEnv({ ...base, AI_PROVIDER: 'ollama' })).toThrow(/AI_MODEL/);
   });
+
+  it('requires a base URL for the OpenAI-compatible provider', () => {
+    expect(() =>
+      createEnv({
+        ...base,
+        AI_PROVIDER: 'openai-compatible',
+        AI_API_KEY: 'key',
+        AI_MODEL: 'gpt-4.1-mini',
+      }),
+    ).toThrow(/AI_BASE_URL/);
+  });
 });

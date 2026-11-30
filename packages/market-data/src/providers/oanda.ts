@@ -212,6 +212,7 @@ export class OandaProvider implements QuoteProvider, CandleProvider {
         low: toNumber(candle.mid?.l),
         close: toNumber(candle.mid?.c),
         volume,
+        complete: candle.complete,
       });
     }
 

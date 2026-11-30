@@ -193,7 +193,7 @@ function TradesTable({ trades }: { trades: BacktestTrade[] }) {
               <td className="mono">{trade.exitPrice.toFixed(4)}</td>
               <td>{trade.quantityLots}</td>
               <td className={trade.pnl >= 0 ? 'positive' : 'negative'}>{money(trade.pnl)}</td>
-              <td>{trade.rMultiple.toFixed(2)}R</td>
+              <td>{trade.rMultiple === null ? '—' : `${trade.rMultiple.toFixed(2)}R`}</td>
               <td>{money(trade.costs)}</td>
               <td className="table-note">{trade.exitReason}</td>
             </tr>
@@ -449,7 +449,7 @@ export default function BacktestsPage() {
                   />
                 </div>
                 <div>
-                  <label className="label">Commission per lot</label>
+                  <label className="label">Commission per lot / side</label>
                   <input
                     className="input"
                     type="number"
@@ -561,6 +561,12 @@ export default function BacktestsPage() {
 
       {activeRun && verdict && (
         <div className="stack gap-4" style={{ marginTop: '20px' }}>
+          {activeRun.accountingVersion !== 2 && (
+            <div className="banner warning">
+              Legacy accounting: rerun this configuration before comparing returns or relying on its verdict.
+              Historical results have not been rewritten.
+            </div>
+          )}
           <div className={`banner ${verdict.tone === 'ok' ? 'info' : verdict.tone === 'error' ? 'error' : 'warning'}`}>
             <ShieldCheck size={16} />
             <div>

@@ -62,6 +62,26 @@ function signalAt(
 }
 
 describe('backtesting engine', () => {
+  it.each([1, 100])('charges both commissions on a flat trade with maxHoldBars=%s', (maxHoldBars) => {
+    const candles = Array.from({ length: 6 }, (_, index) => candle(index, {
+      open: 100, close: 100, high: 100, low: 100,
+    }));
+    const result = runBacktest({
+      candles,
+      config: config({ commissionPerLot: 7, maxHoldBars }),
+      strategy: signalAt(2, 'buy', 99, 200),
+    });
+    expect(result.accountingVersion).toBe(2);
+    expect(result.trades).toHaveLength(1);
+    expect(result.trades[0]).toMatchObject({
+      grossPnL: 0, pnl: -14, costs: 14, entryCommission: 7, exitCommission: 7,
+    });
+    expect(result.metrics.netPnl).toBe(-14);
+    expect(result.metrics.endingEquity).toBe(9986);
+    expect(result.equityCurve.at(-1)?.equity).toBe(9986);
+    expect(result.equityCurve[3]?.equity).toBe(9993);
+  });
+
   it('enters at the next bar open, never at the signal bar close', () => {
     const candles = [
       candle(0, { open: 100, high: 101, low: 99, close: 100 }),

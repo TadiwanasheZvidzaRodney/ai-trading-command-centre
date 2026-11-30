@@ -54,7 +54,7 @@ export default function CopilotPage() {
           {analysis.error && (
             <div className="banner error">
               <AlertTriangle size={16} />
-              <span>{(analysis.error as any).message || 'Failed to generate analysis'}</span>
+              <span>{analysis.error.message || 'Failed to generate analysis'}</span>
               <button onClick={() => analysis.generate()} className="btn-link">
                 Retry
               </button>

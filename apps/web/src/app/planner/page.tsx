@@ -7,11 +7,7 @@ import { PlannerSetup, type TradeParams } from '@/components/PlannerSetup';
 import { PositionSizeCalculator } from '@/components/PositionSizeCalculator';
 import { RiskSummary } from '@/components/RiskSummary';
 import { api } from '@/lib/api';
-import {
-  usePaperAccount,
-  usePaperPositions,
-  useRiskLimits,
-} from '@/lib/hooks';
+import { usePaperAccount, usePaperPositions, useRiskLimits } from '@/lib/hooks';
 
 interface CalculationResult {
   quantity: number;
@@ -46,7 +42,7 @@ export default function PlannerPage() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const accountBalance = account.data?.currentBalance ?? 10000;
+  const accountBalance = account.data?.equity ?? 10000;
   const openPositions = positions.data?.positions ?? [];
   const dailyPnL = account.data?.dailyPnL ?? 0;
 
@@ -108,15 +104,6 @@ export default function PlannerPage() {
             stopPrice: stop,
             targetPrice: target,
             quantity,
-            accountBalance,
-            currentPositions: openPositions.map((position) => ({
-              instrument: position.instrument,
-              side: position.side,
-              quantity: position.quantity,
-              entryPrice: position.entryPrice,
-              stopPrice: position.stopPrice,
-            })),
-            dailyLossUSD: dailyPnL,
           });
           setValidation(result);
         } catch (err) {
@@ -142,20 +129,17 @@ export default function PlannerPage() {
         const stop = Number(submitParams.stopPrice);
         const target = Number(submitParams.targetPrice);
 
-        const response = await api.post<{ orderId: string }>(
-          '/api/v1/paper-orders',
-          {
-            idempotencyKey: crypto.randomUUID(),
-            instrument: submitParams.instrument,
-            side: submitParams.side,
-            type: 'market',
-            entryPrice: entry,
-            stopPrice: stop,
-            targetPrice: target,
-            riskPct: submitParams.riskPct,
-            notes: `Trade plan created with ${submitParams.riskPct}% risk`,
-          },
-        );
+        const response = await api.post<{ orderId: string }>('/api/v1/paper-orders', {
+          idempotencyKey: crypto.randomUUID(),
+          instrument: submitParams.instrument,
+          side: submitParams.side,
+          type: 'market',
+          entryPrice: entry,
+          stopPrice: stop,
+          targetPrice: target,
+          riskPct: submitParams.riskPct,
+          notes: `Trade plan created with ${submitParams.riskPct}% risk`,
+        });
 
         setSuccessMessage(`Order created successfully! Order ID: ${response.orderId}`);
         setParams(null);
@@ -184,8 +168,8 @@ export default function PlannerPage() {
           <h2>Plan trades with deterministic risk calculations.</h2>
           <p>
             Enter your entry, stop, and target prices. The system calculates optimal position size,
-            risk-to-reward ratio, and validates against risk limits. All calculations are deterministic
-            and server-side verified.
+            risk-to-reward ratio, and validates against risk limits. All calculations are
+            deterministic and server-side verified.
           </p>
         </div>
         <div className="hero-badges">

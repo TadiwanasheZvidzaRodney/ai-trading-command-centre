@@ -3,9 +3,6 @@ import type { AIProvider, HealthCheckResult } from '../types.js';
 
 const logger = pino({
   level: process.env.LOG_LEVEL || 'info',
-  transport: {
-    target: 'pino-pretty',
-  },
 });
 
 export abstract class BaseAIProvider implements AIProvider {

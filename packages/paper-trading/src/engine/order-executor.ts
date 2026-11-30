@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import Decimal from 'decimal.js';
-import type { OrderSide, RiskConfig } from '@atc/shared';
+import {
+  calculateFillCosts,
+  calculateSpreadPips,
+  entryFillPrice,
+  unitsFromLots,
+  type InstrumentSymbol,
+  type OrderSide,
+  type RiskConfig,
+} from '@atc/shared';
 import type { PaperOrder, PaperOrderInput, OrderExecutionResult, FillResult } from '../types.js';
 
 /**
@@ -8,15 +15,10 @@ import type { PaperOrder, PaperOrderInput, OrderExecutionResult, FillResult } fr
  * Simulates order execution with realistic fills including spread, slippage, and commission.
  */
 export class OrderExecutor {
-  private spreadPips: Record<string, number>;
   private slippagePips: number;
   private commissionPerLot: number;
 
-  constructor(
-    riskConfig: RiskConfig,
-    private readonly pipSize: Record<string, number>,
-  ) {
-    this.spreadPips = riskConfig.maxSpreadPips;
+  constructor(_riskConfig: RiskConfig, _pipSize: Record<string, number>) {
     this.slippagePips = 0.5; // Default 0.5 pips slippage
     this.commissionPerLot = 5; // Default $5 per lot
   }
@@ -71,25 +73,16 @@ export class OrderExecutor {
       };
     }
 
-    // Calculate fill price based on side
-    const fillPrice = order.side === 'buy' ? ask : bid;
-
-    // Calculate costs
-    const spread = Math.abs(ask - bid);
-    const slippagePips = this.slippagePips;
-    const slippagePrice = new Decimal(slippagePips).times((this.pipSize[order.instrument] ?? 0.0001));
-    const slippage = Number(slippagePrice.toFixed(4));
-
-    const commission = new Decimal(order.quantityLots).times(this.commissionPerLot);
+    const fill = this.calculateFill(order.instrument, order.side, order.quantityLots, bid, ask);
 
     const updatedOrder: PaperOrder = {
       ...order,
       status: 'filled',
-      filledPrice: fillPrice,
+      filledPrice: fill.fillPrice,
       filledAt: timestamp,
-      spreadAtEntry: spread,
-      slippage,
-      commission: Number(commission.toFixed(2)),
+      spreadAtEntry: fill.spread,
+      slippage: fill.slippage,
+      commission: fill.commission,
     };
 
     return {
@@ -97,7 +90,7 @@ export class OrderExecutor {
       order: updatedOrder,
       result: {
         success: true,
-        fillPrice,
+        fillPrice: fill.fillPrice,
         fillTime: timestamp,
       },
     };
@@ -107,23 +100,24 @@ export class OrderExecutor {
    * Calculate fill details (spread, slippage, commission).
    */
   calculateFill(
-    instrument: string,
+    instrument: InstrumentSymbol,
     side: OrderSide,
     quantityLots: number,
     bid: number,
     ask: number,
   ): FillResult {
-    const fillPrice = side === 'buy' ? ask : bid;
-    const spread = Math.abs(ask - bid);
-    const slippage = new Decimal(this.slippagePips).times(this.pipSize[instrument] || 0.0001);
-    const commission = new Decimal(quantityLots).times(this.commissionPerLot);
+    const fillPrice = entryFillPrice(side, bid, ask, this.slippagePips, instrument);
+    const costs = calculateFillCosts(instrument, unitsFromLots(instrument, quantityLots), {
+      slippagePips: this.slippagePips,
+      commissionPerLot: this.commissionPerLot,
+    });
 
     return {
       fillPrice,
-      spread,
-      slippage: Number(slippage.toFixed(4)),
-      commission: Number(commission.toFixed(2)),
-      totalCost: spread + Number(slippage) + Number(commission),
+      spread: calculateSpreadPips(instrument, bid, ask) ?? 0,
+      slippage: costs.slippage,
+      commission: costs.commission,
+      totalCost: costs.total,
     };
   }
 

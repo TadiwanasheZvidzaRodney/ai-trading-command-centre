@@ -24,8 +24,8 @@ export function PerformanceCharts({ analytics, isLoading }: PerformanceChartsPro
     );
   }
 
-  const winningTrades = Math.round((analytics.winRate / 100) * analytics.closedTrades);
-  const losingTrades = analytics.closedTrades - winningTrades;
+  const winningTrades = analytics.wins;
+  const losingTrades = analytics.losses;
 
   return (
     <div className="grid grid-2 gap-4">
@@ -68,6 +68,14 @@ export function PerformanceCharts({ analytics, isLoading }: PerformanceChartsPro
                       }}
                     />
                   </div>
+                </div>
+                <div className="row-between">
+                  <span style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>
+                    Breakeven Trades
+                  </span>
+                  <strong style={{ fontSize: '12.5px', color: 'var(--text-muted)' }}>
+                    {analytics.breakeven}
+                  </strong>
                 </div>
 
                 <div>
@@ -124,20 +132,26 @@ export function PerformanceCharts({ analytics, isLoading }: PerformanceChartsPro
                     style={{
                       fontSize: '12.5px',
                       color:
-                        analytics.profitFactor > 1.5
-                          ? 'var(--positive)'
-                          : analytics.profitFactor > 1
-                            ? 'var(--warning)'
-                            : 'var(--negative)',
+                        analytics.profitFactor === null
+                          ? 'var(--text-muted)'
+                          : analytics.profitFactor > 1.5
+                            ? 'var(--positive)'
+                            : analytics.profitFactor > 1
+                              ? 'var(--warning)'
+                              : 'var(--negative)',
                     }}
                   >
-                    {analytics.profitFactor.toFixed(2)}
+                    {analytics.profitFactor === null
+                      ? '—'
+                      : analytics.profitFactor.toFixed(2)}
                   </strong>
                 </div>
                 <div style={{ fontSize: '11px', color: 'var(--text-dim)' }}>
-                  {analytics.profitFactor > 1
-                    ? 'Profitable win/loss ratio'
-                    : 'Losses exceed wins'}
+                  {analytics.profitFactor === null
+                    ? 'Undefined without losing trades'
+                    : analytics.profitFactor > 1
+                      ? 'Profits exceed losses'
+                      : analytics.profitFactor === 1 ? 'Profits equal losses' : 'Losses exceed profits'}
                 </div>
               </div>
 
@@ -154,7 +168,7 @@ export function PerformanceCharts({ analytics, isLoading }: PerformanceChartsPro
                       color: analytics.expectancy > 0 ? 'var(--positive)' : 'var(--negative)',
                     }}
                   >
-                    {analytics.expectancy > 0 ? '+' : ''}
+                    {analytics.expectancy > 0 ? '+' : analytics.expectancy < 0 ? '-' : ''}
                     ${Math.abs(analytics.expectancy).toLocaleString('en-US', {
                       maximumFractionDigits: 2,
                     })}
@@ -177,7 +191,7 @@ export function PerformanceCharts({ analytics, isLoading }: PerformanceChartsPro
                   </strong>
                 </div>
                 <div style={{ fontSize: '11px', color: 'var(--text-dim)' }}>
-                  Maximum account decline
+                  Closed-trade peak-to-trough decline
                 </div>
               </div>
             </div>

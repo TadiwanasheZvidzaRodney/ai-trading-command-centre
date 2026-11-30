@@ -7,7 +7,8 @@ import type {
   Evidence,
   ProviderConfig,
 } from './types.js';
-import { GeminiProvider, OllamaProvider, LocalFallbackProvider } from './providers/index.js';
+import { AnalysisRequestSchema, EvidenceSchema } from './types.js';
+import { GeminiProvider, OllamaProvider, LocalFallbackProvider, OpenAICompatibleProvider } from './providers/index.js';
 import { PromptBuilder } from './prompt/builder.js';
 import { InputSanitizer } from './prompt/sanitizer.js';
 import { ReportFormatter } from './report/formatter.js';
@@ -24,25 +25,73 @@ export class AIAnalysisService {
   constructor(config: ProviderConfig = {}) {
     this.fallbackProvider = new LocalFallbackProvider();
 
-    // Initialize providers from config
-    if (config.geminiApiKey) {
+    const selected = config.provider;
+
+    const registerGemini = (): void => {
+      if (!config.geminiApiKey) {
+        logger.warn('Gemini selected but no API key was provided');
+        return;
+      }
       try {
-        this.providers.set('gemini', new GeminiProvider(config.geminiApiKey));
+        this.providers.set(
+          'gemini',
+          new GeminiProvider(config.geminiApiKey, config.geminiModel, config.timeoutMs),
+        );
         logger.info('Gemini provider initialized');
       } catch (error) {
         logger.warn({ error }, 'Failed to initialize Gemini provider');
       }
-    }
+    };
 
-    try {
-      const ollamaProvider = new OllamaProvider(
-        config.ollamaBaseUrl || 'http://localhost:11434',
-        config.ollamaModel || 'mistral'
-      );
-      this.providers.set('ollama', ollamaProvider);
-      logger.info('Ollama provider initialized');
-    } catch (error) {
-      logger.warn({ error }, 'Failed to initialize Ollama provider');
+    const registerOllama = (): void => {
+      try {
+        this.providers.set(
+          'ollama',
+          new OllamaProvider(
+            config.ollamaBaseUrl || 'http://localhost:11434',
+            config.ollamaModel || 'mistral',
+            config.timeoutMs,
+          ),
+        );
+        logger.info('Ollama provider initialized');
+      } catch (error) {
+        logger.warn({ error }, 'Failed to initialize Ollama provider');
+      }
+    };
+
+    const registerOpenAICompatible = (): void => {
+      if (!config.openaiApiKey || !config.openaiBaseUrl || !config.openaiModel) {
+        logger.warn('OpenAI-compatible provider selected but configuration is incomplete');
+        return;
+      }
+      try {
+        this.providers.set(
+          'openai-compatible',
+          new OpenAICompatibleProvider({
+            apiKey: config.openaiApiKey,
+            baseUrl: config.openaiBaseUrl,
+            model: config.openaiModel,
+            timeoutMs: config.timeoutMs,
+          }),
+        );
+        logger.info('OpenAI-compatible provider initialized');
+      } catch (error) {
+        logger.warn({ error }, 'Failed to initialize OpenAI-compatible provider');
+      }
+    };
+
+    if (selected === 'disabled') {
+      // Facts-only mode: no remote provider is registered.
+    } else if (selected === 'gemini') {
+      registerGemini();
+    } else if (selected === 'ollama') {
+      registerOllama();
+    } else if (selected === 'openai-compatible') {
+      registerOpenAICompatible();
+    } else {
+      // Legacy behaviour for callers that do not specify a provider.
+      if (config.geminiApiKey) registerGemini();
+      registerOllama();
     }
   }
 
@@ -51,7 +100,8 @@ export class AIAnalysisService {
 
     try {
       // Validate and sanitize inputs
-      const sanitizedEvidence = this.sanitizer.sanitizeEvidence(evidence);
+      request = AnalysisRequestSchema.parse(request);
+      const sanitizedEvidence = this.sanitizer.sanitizeEvidence(EvidenceSchema.parse(evidence));
 
       // Build prompt
       const prompt = this.promptBuilder.buildAnalysisPrompt(sanitizedEvidence);
@@ -146,15 +196,12 @@ export class AIAnalysisService {
       }
     }
 
-    // Auto-select: try gemini first, then ollama
-    for (const name of ['gemini', 'ollama']) {
-      const provider = this.providers.get(name);
-      if (provider) {
-        const available = await provider.available();
-        if (available) {
-          logger.debug({ provider: name }, 'Auto-selected provider');
-          return provider;
-        }
+    // Auto-select: use every registered provider in registration order.
+    for (const [name, provider] of this.providers) {
+      const available = await provider.available();
+      if (available) {
+        logger.debug({ provider: name }, 'Auto-selected provider');
+        return provider;
       }
     }
 
@@ -163,16 +210,9 @@ export class AIAnalysisService {
   }
 
   private hashInput(request: AnalysisRequest, evidence: Evidence): string {
-    const key = [
-      request.instrument,
-      request.timeframe,
-      request.lookback,
-      evidence.latest_candle_time,
-      JSON.stringify(evidence.structure),
-      evidence.candle_count,
-    ].join('|');
-
-    return crypto.createHash('sha256').update(key).digest('hex');
+    return crypto.createHash('sha256').update(JSON.stringify({
+      version: 2, request, evidence,
+    })).digest('hex');
   }
 
   async healthCheck(): Promise<

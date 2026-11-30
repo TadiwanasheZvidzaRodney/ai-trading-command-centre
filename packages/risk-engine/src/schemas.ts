@@ -76,6 +76,7 @@ export const accountStateSchema = z.object({
       stopLoss: z.number().positive(),
       takeProfit: z.number().positive(),
       createdAt: z.string().datetime(),
+      riskAmount: z.number().nonnegative().optional(),
     }),
   ),
 });

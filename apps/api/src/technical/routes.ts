@@ -6,12 +6,14 @@ import type {
 import { TechnicalAnalysisService } from '@atc/technical-analysis';
 import type { MarketDataService } from '@atc/market-data';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { nowIso, timeframeSchema, instrumentSymbolSchema, type InstrumentSymbol, type Timeframe } from '@atc/shared';
+import { apiSuccess, timeframeSchema, instrumentSymbolSchema, type InstrumentSymbol, type Timeframe } from '@atc/shared';
 import { AppError } from '../errors.js';
 import { technicalQuerySchema } from './types.js';
+import { AnalysisSnapshotService } from './snapshot.js';
 
 interface TechnicalRouteOptions {
   marketData: MarketDataService;
+  snapshots?: AnalysisSnapshotService;
 }
 
 /**
@@ -59,50 +61,17 @@ export async function registerTechnicalRoutes(
 
   // Initialize technical analysis service with app logger
   const technicalAnalysis = new TechnicalAnalysisService(app.log);
+  const snapshots = options.snapshots ?? new AnalysisSnapshotService(marketData, technicalAnalysis);
 
-  /**
-   * Helper to fetch candles and validate
-   */
-  async function fetchAndValidateCandles(
-    instrument: InstrumentSymbol,
-    timeframe: Timeframe,
-    lookback: number,
-  ) {
-    try {
-      const batch = await marketData.getCandles(instrument, timeframe, lookback);
-      if (!batch.series.candles || batch.series.candles.length === 0) {
-        throw new AppError(
-          503,
-          'NO_CANDLES_AVAILABLE',
-          `No candles available for ${instrument} ${timeframe}`,
-          {
-            provider: marketData.candleProvider.id,
-            instrument,
-            timeframe,
-          },
-        );
-      }
-
-      // Normalize candles to the format expected by technical analysis
-      return batch.series.candles.map((candle) => ({
-        timestamp: candle.time,
-        open: candle.open,
-        high: candle.high,
-        low: candle.low,
-        close: candle.close,
-        volume: candle.volume ?? undefined,
-      }));
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      if (error instanceof Error) {
-        throw new AppError(503, 'CANDLE_FETCH_ERROR', error.message, {
-          instrument,
-          timeframe,
-        });
-      }
-      throw error;
-    }
-  }
+  app.get('/api/v1/analysis/snapshot/*', async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    const parsed = parseTechnicalPath((request.params as { '*'?: string })['*'] ?? '');
+    if (!parsed || parsed.subpath) throw new AppError(400, 'VALIDATION_ERROR', 'Expected instrument/timeframe');
+    const instrument = instrumentSymbolSchema.parse(parsed.instrument);
+    const timeframe = timeframeSchema.parse(parsed.timeframe);
+    const query = technicalQuerySchema.parse(request.query);
+    return apiSuccess(await snapshots.get(instrument, timeframe, query.lookback));
+  });
 
   /**
    * GET /api/v1/technical/* - Unified technical analysis route
@@ -131,54 +100,27 @@ export async function registerTechnicalRoutes(
       const timeframe = timeframeSchema.parse(parsed.timeframe);
       const query = technicalQuerySchema.parse(request.query);
 
-      // Fetch and validate candles
-      const candles = await fetchAndValidateCandles(instrument, timeframe, query.lookback);
-
-      // Perform technical analysis
-      let analysis: TechnicalIndicators;
-      try {
-        analysis = await technicalAnalysis.analyze(instrument, timeframe, candles);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Technical analysis failed';
-        throw new AppError(500, 'ANALYSIS_ERROR', message, {
-          instrument,
-          timeframe,
-        });
-      }
+      const { analysis } = await snapshots.get(instrument, timeframe, query.lookback);
 
       // Return based on subpath
       if (parsed.subpath === 'structure') {
         const structure: Structure = analysis.structure;
-        return {
-          status: 'ok',
-          data: {
-            trend: structure.trend,
-            resistance_levels: structure.resistance_levels,
-            support_levels: structure.support_levels,
-            swing_high: structure.swing_high,
-            swing_low: structure.swing_low,
-          },
-          timestamp: nowIso(),
-        };
+        return apiSuccess({
+          trend: structure.trend,
+          resistance_levels: structure.resistance_levels,
+          support_levels: structure.support_levels,
+          swing_high: structure.swing_high,
+          swing_low: structure.swing_low,
+        });
       }
 
       if (parsed.subpath === 'patterns') {
         const patterns: PatternDetection[] = analysis.patterns;
-        return {
-          status: 'ok',
-          data: {
-            patterns,
-          },
-          timestamp: nowIso(),
-        };
+        return apiSuccess({ patterns });
       }
 
       // Default: return complete analysis
-      return {
-        status: 'ok',
-        data: analysis,
-        timestamp: nowIso(),
-      };
+      return apiSuccess(analysis);
     } catch (error) {
       if (error instanceof AppError) throw error;
       throw error;

@@ -1,9 +1,4 @@
-import {
-  INSTRUMENTS,
-  type InstrumentSymbol,
-  type OrderSide,
-  type RiskConfig,
-} from '@atc/shared';
+import { INSTRUMENTS, type InstrumentSymbol, type OrderSide, type RiskConfig } from '@atc/shared';
 import { LimitChecker, type AccountState } from '@atc/risk-engine';
 
 export type RiskRejectionCode =
@@ -19,7 +14,9 @@ export type RiskRejectionCode =
   | 'MAX_POSITIONS'
   | 'MIN_REWARD_RISK'
   | 'POSITION_TOO_SMALL'
-  | 'INVALID_PLAN';
+  | 'INVALID_PLAN'
+  | 'EVENT_DATA_UNAVAILABLE'
+  | 'VALUATION_UNAVAILABLE';
 
 export interface KillSwitchState {
   enabled: boolean;
@@ -37,6 +34,7 @@ export interface RiskOpenPosition {
 }
 
 export interface RiskOpenOrder {
+  orderId?: string;
   instrument: InstrumentSymbol;
   side: OrderSide;
   quantityLots: number;
@@ -44,6 +42,7 @@ export interface RiskOpenOrder {
   stopLoss: number;
   targetPrice: number;
   createdAt: string;
+  riskAmount: number;
 }
 
 export interface RiskGateInput {
@@ -65,6 +64,10 @@ export interface RiskGateInput {
   riskConfig: RiskConfig;
   /** Correlation above which same-direction positions are considered one risk. */
   correlationThreshold?: number;
+  eventDataAvailable?: boolean;
+  valuationAvailable?: boolean;
+  commissionPerLot?: number;
+  projectedDailyCost?: number;
 }
 
 export interface RiskCheck {
@@ -126,7 +129,9 @@ export function evaluateRisk(input: RiskGateInput): RiskGateResult {
   const contractSize = spec.contractSize;
   const stopDistance = Math.abs(input.entry - input.stop);
   const targetDistance = Math.abs(input.target - input.entry);
-  const riskAmount = round(stopDistance * contractSize * input.quantityLots);
+  const priceRisk = stopDistance * contractSize * input.quantityLots;
+  const commissions = Math.max(0, input.commissionPerLot ?? 0) * input.quantityLots * 2;
+  const riskAmount = round(priceRisk + commissions);
   const notionalUSD = round(input.entry * contractSize * input.quantityLots);
   const leverage = input.equity > 0 ? round(notionalUSD / input.equity, 2) : 0;
   const riskPct = input.equity > 0 ? round((riskAmount / input.equity) * 100) : 0;
@@ -151,8 +156,7 @@ export function evaluateRisk(input: RiskGateInput): RiskGateResult {
   }
 
   // 2. Plan sanity: stop and target must be on the correct side of entry.
-  const stopValid =
-    input.side === 'buy' ? input.stop < input.entry : input.stop > input.entry;
+  const stopValid = input.side === 'buy' ? input.stop < input.entry : input.stop > input.entry;
   const targetValid =
     input.side === 'buy' ? input.target > input.entry : input.target < input.entry;
   if (!stopValid) {
@@ -187,22 +191,26 @@ export function evaluateRisk(input: RiskGateInput): RiskGateResult {
   }
 
   // 4. Event blackout.
-  if (input.nextHighImpactMinutes !== null) {
+  if (input.eventDataAvailable === false) {
+    reject(
+      'EVENT_DATA_UNAVAILABLE',
+      'High-impact event risk is unavailable; new exposure is blocked.',
+    );
+  } else if (input.nextHighImpactMinutes !== null) {
     if (input.nextHighImpactMinutes <= input.riskConfig.eventBlackoutMinutes) {
       reject(
         'EVENT_BLACKOUT',
         `High-impact event in ${input.nextHighImpactMinutes} minute(s); blackout is ${input.riskConfig.eventBlackoutMinutes} minute(s)`,
       );
     } else {
-      pass(
-        'OK',
-        `Next high-impact event is ${input.nextHighImpactMinutes} minute(s) away`,
-      );
+      pass('OK', `Next high-impact event is ${input.nextHighImpactMinutes} minute(s) away`);
     }
   } else {
-    warnings.push(
-      'High-impact event data is unavailable; blackout could not be verified.',
-    );
+    warnings.push('High-impact event data is unavailable; blackout could not be verified.');
+  }
+
+  if (input.valuationAvailable === false) {
+    reject('VALUATION_UNAVAILABLE', 'Open exposure cannot be valued from current server quotes.');
   }
 
   // 5. Correlation: same-direction correlated exposure is treated as one risk.
@@ -233,10 +241,7 @@ export function evaluateRisk(input: RiskGateInput): RiskGateResult {
   // 6. Leverage / notional exposure.
   const maxLeverage = input.riskConfig.maxLeverage ?? 30;
   if (leverage > maxLeverage) {
-    reject(
-      'MAX_LEVERAGE',
-      `Leverage ${leverage.toFixed(1)}x exceeds limit of ${maxLeverage}x`,
-    );
+    reject('MAX_LEVERAGE', `Leverage ${leverage.toFixed(1)}x exceeds limit of ${maxLeverage}x`);
   } else {
     pass('OK', `Leverage ${leverage.toFixed(1)}x is within ${maxLeverage}x`);
   }
@@ -253,7 +258,7 @@ export function evaluateRisk(input: RiskGateInput): RiskGateResult {
 
   const accountState: AccountState = {
     equity: accountEquity,
-    dailyPnL: input.dailyPnL,
+    dailyPnL: input.dailyPnL - Math.max(0, input.projectedDailyCost ?? 0),
     openPositions: input.openPositions.map((position, index) => ({
       id: `open-${index}`,
       instrument: position.instrument,
@@ -273,6 +278,7 @@ export function evaluateRisk(input: RiskGateInput): RiskGateResult {
       stopLoss: order.stopLoss,
       takeProfit: order.targetPrice,
       createdAt: order.createdAt,
+      riskAmount: order.riskAmount,
     })),
   };
 
@@ -296,7 +302,7 @@ export function evaluateRisk(input: RiskGateInput): RiskGateResult {
 
   return {
     approved: firstFailure === undefined,
-    code: firstFailure?.id === 'OK' ? null : (firstFailure?.id as RiskRejectionCode) ?? null,
+    code: firstFailure?.id === 'OK' ? null : ((firstFailure?.id as RiskRejectionCode) ?? null),
     reasons,
     warnings,
     checks,

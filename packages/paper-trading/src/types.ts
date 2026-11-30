@@ -52,6 +52,11 @@ export interface PaperPosition {
   unrealizedPnLPct: number;
   openedAt: string;
   riskDecision: RiskDecision | null;
+  entryCommission: number;
+  initialRiskAmount: number;
+  initialStopPrice: number;
+  slippage: number;
+  spreadAtEntry: number | null;
 }
 
 export interface ClosedTrade {
@@ -75,6 +80,9 @@ export interface ClosedTrade {
   slippage: number;
   commission: number;
   riskDecision: RiskDecision | null;
+  entryCommission?: number;
+  exitCommission?: number;
+  accountingVersion?: number;
 }
 
 export interface PaperAccountSnapshot {

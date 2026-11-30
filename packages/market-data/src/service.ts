@@ -1,5 +1,7 @@
 import {
   INSTRUMENT_VALUES,
+  quoteSchema,
+  candleSeriesSchema,
   type InstrumentSymbol,
   type Quote,
   type Timeframe,
@@ -9,6 +11,7 @@ import {
   MarketDataError,
   MarketDataUnavailableError,
   ProviderNotConfiguredError,
+  ProviderResponseError,
 } from './errors.js';
 import { ProviderHealthTracker } from './health.js';
 import { refreshQuoteAge } from './normalize.js';
@@ -66,6 +69,7 @@ export class MarketDataService {
   private readonly store?: MarketDataStore;
   private readonly logger?: MarketDataLogger;
   private readonly now: () => Date;
+  private readonly candleRequests = new Map<string, Promise<CandleBatch>>();
 
   constructor(options: MarketDataServiceOptions) {
     this.now = options.now ?? (() => new Date());
@@ -126,7 +130,7 @@ export class MarketDataService {
         const cached = this.quoteCache.get(cacheKey, this.now().getTime());
         if (cached) {
           quotes.push({
-            ...refreshQuoteAge(cached, this.now()),
+            ...refreshQuoteAge(structuredClone(cached), this.now()),
             cached: true,
           });
           return;
@@ -147,12 +151,16 @@ export class MarketDataService {
 
         const started = performance.now();
         try {
-          const quote = await this.quoteProvider.fetchQuote(instrument, this.context);
+          const quote = quoteSchema.parse(await this.quoteProvider.fetchQuote(instrument, this.context));
+          if (quote.instrument !== instrument || quote.provider.id !== this.quoteProvider.id) {
+            throw new ProviderResponseError(this.quoteProvider.id, 'Quote source/instrument mismatch');
+          }
+          const refreshed = refreshQuoteAge(quote, this.now());
           const latencyMs = performance.now() - started;
           latencies.push(latencyMs);
-          this.quoteCache.set(cacheKey, quote, this.quoteTtlMs, this.now().getTime());
+          this.quoteCache.set(cacheKey, structuredClone(refreshed), this.quoteTtlMs, this.now().getTime());
           fresh.push(quote);
-          quotes.push({ ...quote, cached: false });
+          quotes.push({ ...refreshed, cached: false });
         } catch (error) {
           failures.push({ error, latencyMs: performance.now() - started });
           errors.push({
@@ -166,7 +174,9 @@ export class MarketDataService {
 
     if (fresh.length > 0 || failures.length > 0) {
       const latencyMs = latencies.length > 0 ? Math.max(...latencies) : 0;
-      if (fresh.length > 0 && failures.length === 0) {
+      if (fresh.some((quote) => quote.stale)) {
+        this.health.recordDegraded(this.quoteProvider.id, new Error('Provider returned stale quote data'), latencyMs);
+      } else if (fresh.length > 0 && failures.length === 0) {
         this.health.recordSuccess(this.quoteProvider.id, latencyMs);
       } else if (fresh.length > 0) {
         this.health.recordDegraded(
@@ -223,10 +233,26 @@ export class MarketDataService {
     timeframe: Timeframe,
     limit: number,
   ): Promise<CandleBatch> {
+    const key = `${this.candleProvider.id}:${instrument}:${timeframe}:${limit}`;
+    let pending = this.candleRequests.get(key);
+    if (!pending) {
+      pending = this.fetchCandles(instrument, timeframe, limit);
+      this.candleRequests.set(key, pending);
+    }
+    try {
+      return structuredClone(await pending);
+    } finally {
+      if (this.candleRequests.get(key) === pending) this.candleRequests.delete(key);
+    }
+  }
+
+  private async fetchCandles(
+    instrument: InstrumentSymbol, timeframe: Timeframe, limit: number,
+  ): Promise<CandleBatch> {
     const cacheKey = `${this.candleProvider.id}:${instrument}:${timeframe}:${limit}`;
     const cached = this.candleCache.get(cacheKey, this.now().getTime());
     if (cached) {
-      return { series: cached, cached: true };
+      return { series: structuredClone(cached), cached: true };
     }
 
     if (!this.candleProvider.configured) {
@@ -242,16 +268,20 @@ export class MarketDataService {
 
     const started = performance.now();
     try {
-      const series = await this.candleProvider.fetchCandles(
+      const series = candleSeriesSchema.parse(await this.candleProvider.fetchCandles(
         instrument,
         timeframe,
         limit,
         this.context,
-      );
+      ));
+      if (series.instrument !== instrument || series.timeframe !== timeframe ||
+          series.provider.id !== this.candleProvider.id) {
+        throw new ProviderResponseError(this.candleProvider.id, 'Candle source/instrument/timeframe mismatch');
+      }
       this.health.recordSuccess(this.candleProvider.id, performance.now() - started);
       this.candleCache.set(
         cacheKey,
-        series,
+        structuredClone(series),
         this.candleTtlMs,
         this.now().getTime(),
       );

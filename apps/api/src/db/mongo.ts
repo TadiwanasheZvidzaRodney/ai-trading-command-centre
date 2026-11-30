@@ -30,8 +30,31 @@ export class MongoConnection implements DatabaseLike {
 
   async connect(): Promise<void> {
     await this.client.connect();
-    await this.client.db(this.dbName).command({ ping: 1 });
-    this.connected = true;
+    const db = this.client.db(this.dbName);
+    const deadline = Date.now() + 60_000;
+    let lastError: unknown;
+    while (Date.now() < deadline) {
+      try {
+        const hello = await db.admin().command({ hello: 1 });
+        if (typeof hello.setName !== 'string') {
+          throw new Error(
+            'MongoDB must run as a replica set to support paper-trading transactions',
+          );
+        }
+        if (hello.isWritablePrimary === true) {
+          this.connected = true;
+          return;
+        }
+      } catch (error) {
+        lastError = error;
+        if (error instanceof Error && error.message.includes('must run as a replica set'))
+          throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    throw new Error('MongoDB replica set did not elect a primary within 60 seconds', {
+      cause: lastError,
+    });
   }
 
   async ping(): Promise<boolean> {

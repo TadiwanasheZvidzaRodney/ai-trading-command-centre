@@ -3,13 +3,24 @@ import type { CalendarService } from '@atc/economic-calendar';
 import type { MarketDataService } from '@atc/market-data';
 import {
   INSTRUMENTS,
+  ACCOUNTING_VERSION,
+  INSTRUMENT_SYMBOLS,
+  computePerformanceMetrics,
+  reconcileAccount,
+  assessPaperQuote,
+  PAPER_QUOTE_MAX_AGE_SECONDS,
+  roundDownToStep,
+  D,
   type InstrumentSymbol,
   type OrderSide,
   type RiskConfig,
+  type Quote,
 } from '@atc/shared';
 import { riskConfigFromEnv } from '@atc/config';
-import type { Db } from 'mongodb';
+import type { ClientSession, Db } from 'mongodb';
 import { randomUUID } from 'node:crypto';
+import { AppError } from '../errors.js';
+import { withPaperTransaction } from '../db/transactions.js';
 import {
   calculateClosedPnl,
   calculateFillCosts,
@@ -51,16 +62,26 @@ export interface QuoteContext {
   ask: number | null;
   spreadPips: number | null;
   quotedAt: string | null;
+  quote: Quote | null;
+  rejectionReason?: string;
 }
 
 export interface PaperAccountState {
+  balance: number;
   equity: number;
   startingBalance: number;
   realizedPnL: number;
   unrealizedPnL: number;
   dailyPnL: number;
+  openEntryCosts: number;
+  valuationStale: boolean;
   openPositions: RiskOpenPosition[];
   openOrders: RiskOpenOrder[];
+}
+
+export interface EventRiskAssessment {
+  available: boolean;
+  minutesUntilNext: number | null;
 }
 
 export interface CreateOrderInput {
@@ -136,8 +157,8 @@ export class PaperTradingService {
     return this.db.collection('settings');
   }
 
-  async getKillSwitch(): Promise<KillSwitchState> {
-    const doc = await this.settings.findOne({ key: 'kill-switch' });
+  async getKillSwitch(session?: ClientSession): Promise<KillSwitchState> {
+    const doc = await this.settings.findOne({ key: 'kill-switch' }, { session });
     if (!doc) return { enabled: false };
     return {
       enabled: Boolean(doc.enabled),
@@ -148,38 +169,54 @@ export class PaperTradingService {
 
   async setKillSwitch(enabled: boolean, reason = ''): Promise<KillSwitchState> {
     const updatedAt = this.now().toISOString();
-    await this.settings.updateOne(
-      { key: 'kill-switch' },
-      { $set: { key: 'kill-switch', enabled, reason, updatedAt } },
-      { upsert: true },
-    );
+    await withPaperTransaction(this.db, async (session) => {
+      await this.settings.updateOne(
+        { key: 'kill-switch' },
+        { $set: { key: 'kill-switch', enabled, reason, updatedAt } },
+        { upsert: true, session },
+      );
+    });
     return { enabled, reason, updatedAt };
   }
 
   async getQuote(instrument: InstrumentSymbol): Promise<QuoteContext> {
-    if (!this.marketData) {
-      return { instrument, bid: null, ask: null, spreadPips: null, quotedAt: null };
-    }
-    try {
-      const batch = await this.marketData.getQuotes([instrument]);
-      const quote = batch.quotes.find((item) => item.instrument === instrument);
-      if (!quote) {
-        return { instrument, bid: null, ask: null, spreadPips: null, quotedAt: null };
-      }
+    return (
+      (await this.getQuotes([instrument])).get(instrument) ?? this.quoteContext(instrument, null)
+    );
+  }
+
+  private quoteContext(instrument: InstrumentSymbol, value: unknown): QuoteContext {
+    const checked = assessPaperQuote(value, instrument, this.now());
+    if (!checked.ok)
       return {
         instrument,
-        bid: quote.bid,
-        ask: quote.ask,
-        spreadPips: calculateSpreadPips(instrument, quote.bid, quote.ask),
-        quotedAt: quote.observedAt,
+        bid: null,
+        ask: null,
+        spreadPips: null,
+        quotedAt: null,
+        quote: null,
+        rejectionReason: checked.reason,
       };
-    } catch (error) {
-      this.logger?.warn?.(
-        { err: error, instrument },
-        'Paper trading quote unavailable; failing closed for new orders',
+    const quote = checked.quote;
+    return {
+      instrument,
+      bid: quote.bid,
+      ask: quote.ask,
+      spreadPips: calculateSpreadPips(instrument, quote.bid, quote.ask),
+      quotedAt: quote.observedAt,
+      quote,
+    };
+  }
+
+  private requireQuote(context: QuoteContext): Quote & { bid: number; ask: number } {
+    const checked = assessPaperQuote(context.quote, context.instrument, this.now());
+    if (!checked.ok || checked.quote.bid === null || checked.quote.ask === null) {
+      throw new PaperRiskRejectedError(
+        'QUOTE_UNAVAILABLE',
+        !checked.ok ? checked.reason : 'Bid/ask unavailable',
       );
-      return { instrument, bid: null, ask: null, spreadPips: null, quotedAt: null };
     }
+    return checked.quote as Quote & { bid: number; ask: number };
   }
 
   async getQuotes(
@@ -191,15 +228,7 @@ export class PaperTradingService {
       const batch = await this.marketData.getQuotes(instruments);
       for (const instrument of instruments) {
         const quote = batch.quotes.find((item) => item.instrument === instrument);
-        map.set(instrument, {
-          instrument,
-          bid: quote?.bid ?? null,
-          ask: quote?.ask ?? null,
-          spreadPips: quote
-            ? calculateSpreadPips(instrument, quote.bid, quote.ask)
-            : null,
-          quotedAt: quote?.observedAt ?? null,
-        });
+        map.set(instrument, this.quoteContext(instrument, quote));
       }
     } catch (error) {
       this.logger?.warn?.({ err: error }, 'Batch quote fetch failed for paper trading');
@@ -208,7 +237,11 @@ export class PaperTradingService {
   }
 
   async nextHighImpactMinutes(instrument: InstrumentSymbol): Promise<number | null> {
-    if (!this.calendar) return null;
+    return (await this.eventRisk(instrument)).minutesUntilNext;
+  }
+
+  async eventRisk(instrument: InstrumentSymbol): Promise<EventRiskAssessment> {
+    if (!this.calendar) return { available: false, minutesUntilNext: null };
     try {
       const now = this.now();
       const feed = await this.calendar.getCalendar({
@@ -220,25 +253,142 @@ export class PaperTradingService {
       const upcoming = feed.events
         .filter(
           (event) =>
-            event.instruments.includes(instrument) ||
-            event.instruments.includes('XAU/USD'),
+            event.instruments.includes(instrument) || event.instruments.includes('XAU/USD'),
         )
         .map((event) => Date.parse(event.scheduledAt))
         .filter((scheduled) => scheduled >= now.getTime())
         .sort((a, b) => a - b)[0];
-      if (upcoming === undefined) return null;
-      return Math.max(0, Math.round((upcoming - now.getTime()) / 60_000));
+      if (feed.error) return { available: false, minutesUntilNext: null };
+      if (upcoming === undefined) return { available: true, minutesUntilNext: null };
+      return {
+        available: true,
+        minutesUntilNext: Math.max(0, Math.round((upcoming - now.getTime()) / 60_000)),
+      };
     } catch (error) {
       this.logger?.warn?.({ err: error }, 'Calendar unavailable for event blackout check');
-      return null;
+      return { available: false, minutesUntilNext: null };
     }
   }
 
-  async getAccountState(): Promise<PaperAccountState> {
+  private assertFreshAccount(state: PaperAccountState): void {
+    if (state.valuationStale) {
+      throw new PaperRiskRejectedError(
+        'VALUATION_UNAVAILABLE',
+        'Open positions require current market valuation before changing exposure',
+      );
+    }
+  }
+
+  private rejectRisk(risk: RiskGateResult): void {
+    if (risk.approved) return;
+    throw new PaperRiskRejectedError(
+      risk.code ?? 'RISK_REJECTED',
+      risk.reasons[0] ?? 'Trade rejected by risk limits',
+      {
+        checks: risk.checks,
+        riskAmount: risk.riskAmount,
+        riskPct: risk.riskPct,
+        rewardRisk: risk.rewardRisk,
+        leverage: risk.leverage,
+      },
+    );
+  }
+
+  private async evaluatePlan(
+    args: {
+      instrument: InstrumentSymbol;
+      side: OrderSide;
+      entry: number;
+      stop: number;
+      target: number;
+      quantity: number;
+      quote: QuoteContext;
+      excludeOrderId?: string;
+      projectedDailyCost?: number;
+      event?: EventRiskAssessment;
+      markQuotes?: Map<InstrumentSymbol, QuoteContext>;
+      account?: PaperAccountState;
+    },
+    session?: ClientSession,
+  ): Promise<{ risk: RiskGateResult; account: PaperAccountState }> {
+    this.requireQuote(args.quote);
+    if (!args.account) await this.markToMarket(session, args.markQuotes);
+    const [account, killSwitch, event] = await Promise.all([
+      args.account ? Promise.resolve(args.account) : this.getAccountState(session),
+      this.getKillSwitch(session),
+      args.event ? Promise.resolve(args.event) : this.eventRisk(args.instrument),
+    ]);
+    this.assertFreshAccount(account);
+    const spec = INSTRUMENTS[args.instrument];
+    const openOrders = args.excludeOrderId
+      ? account.openOrders.filter((order) => order.orderId !== args.excludeOrderId)
+      : account.openOrders;
+    const risk = evaluateRisk({
+      instrument: args.instrument,
+      side: args.side,
+      entry: args.entry,
+      stop: args.stop,
+      target: args.target,
+      quantityLots: args.quantity / spec.contractSize,
+      equity: account.equity,
+      dailyPnL: account.dailyPnL,
+      openPositions: account.openPositions,
+      openOrders,
+      spreadPips: args.quote.spreadPips,
+      nextHighImpactMinutes: event.minutesUntilNext,
+      eventDataAvailable: event.available,
+      valuationAvailable: !account.valuationStale,
+      commissionPerLot: this.env.PAPER_COMMISSION_PER_LOT,
+      projectedDailyCost: args.projectedDailyCost,
+      killSwitch,
+      riskConfig: this.riskConfig,
+    });
+    return { risk, account };
+  }
+
+  async validatePlan(input: {
+    instrument: InstrumentSymbol;
+    side: OrderSide;
+    entry: number;
+    stop: number;
+    target: number;
+    quantity: number;
+  }): Promise<RiskGateResult> {
+    await this.markToMarket();
+    const [account, quote, killSwitch, event] = await Promise.all([
+      this.getAccountState(),
+      this.getQuote(input.instrument),
+      this.getKillSwitch(),
+      this.eventRisk(input.instrument),
+    ]);
+    this.assertFreshAccount(account);
+    const spec = INSTRUMENTS[input.instrument];
+    return evaluateRisk({
+      instrument: input.instrument,
+      side: input.side,
+      entry: input.entry,
+      stop: input.stop,
+      target: input.target,
+      quantityLots: input.quantity / spec.contractSize,
+      equity: account.equity,
+      dailyPnL: account.dailyPnL,
+      openPositions: account.openPositions,
+      openOrders: account.openOrders,
+      spreadPips: quote.spreadPips,
+      nextHighImpactMinutes: event.minutesUntilNext,
+      eventDataAvailable: event.available,
+      valuationAvailable: !account.valuationStale,
+      commissionPerLot: this.env.PAPER_COMMISSION_PER_LOT,
+      killSwitch,
+      riskConfig: this.riskConfig,
+    });
+  }
+
+  async getAccountState(session?: ClientSession): Promise<PaperAccountState> {
     const [allTrades, openPositions, openOrders] = await Promise.all([
-      this.trades.find({}).toArray(),
-      this.positions.find({ status: 'open' }).toArray(),
-      this.orders.find({ status: 'pending' }).toArray(),
+      this.trades.find({}, { session }).toArray(),
+      this.positions.find({ status: 'open' }, { session }).toArray(),
+      this.orders.find({ status: 'pending' }, { session }).toArray(),
     ]);
 
     const startingBalance = this.env.PAPER_STARTING_BALANCE;
@@ -248,20 +398,53 @@ export class PaperTradingService {
     const unrealizedPnL = round(
       openPositions.reduce((sum, position) => sum + numberOrZero(position.unrealizedPnL), 0),
     );
+    const openEntryCosts = round(
+      openPositions.reduce((sum, position) => sum + entryCommission(position), 0),
+    );
+    const balances = reconcileAccount(startingBalance, realizedPnL, openEntryCosts, unrealizedPnL);
 
     const startOfDay = new Date(this.now().toISOString().slice(0, 10)).getTime();
+    const endOfDay = startOfDay + DAY_MS;
+    const isToday = (time: unknown): boolean => {
+      const value = Date.parse(String(time));
+      return value >= startOfDay && value < endOfDay;
+    };
+    // Cash P&L: book each commission on its execution date, including trades
+    // that opened yesterday and closed today. Legacy records retain their net.
     const dailyPnL = round(
-      allTrades
-        .filter((trade) => Date.parse(String(trade.closedAt)) >= startOfDay)
-        .reduce((sum, trade) => sum + numberOrZero(trade.realizedPnL), 0),
+      allTrades.reduce((sum, trade) => {
+        if (trade.accountingVersion !== ACCOUNTING_VERSION) {
+          return sum + (isToday(trade.closedAt) ? numberOrZero(trade.realizedPnL) : 0);
+        }
+        return (
+          sum -
+          (isToday(trade.openedAt) ? numberOrZero(trade.entryCommission) : 0) +
+          (isToday(trade.closedAt)
+            ? numberOrZero(trade.grossPnL) - numberOrZero(trade.exitCommission)
+            : 0)
+        );
+      }, 0) -
+        openPositions.reduce(
+          (sum, position) => sum + (isToday(position.openedAt) ? entryCommission(position) : 0),
+          0,
+        ),
     );
 
     return {
-      equity: round(startingBalance + realizedPnL + unrealizedPnL),
+      balance: balances.balance,
+      equity: balances.equity,
       startingBalance,
       realizedPnL,
       unrealizedPnL,
       dailyPnL,
+      openEntryCosts,
+      valuationStale: openPositions.some(
+        (position) =>
+          position.valuationStale !== false ||
+          !Number.isFinite(Date.parse(String(position.valuationObservedAt))) ||
+          this.now().getTime() - Date.parse(String(position.valuationObservedAt)) >
+            PAPER_QUOTE_MAX_AGE_SECONDS * 1000,
+      ),
       openPositions: openPositions.map((position) => this.toRiskPosition(position)),
       openOrders: openOrders.map((order) => this.toRiskOrder(order)),
     };
@@ -290,6 +473,7 @@ export class PaperTradingService {
     const instrument = order.instrument as InstrumentSymbol;
     const spec = INSTRUMENTS[instrument];
     return {
+      orderId: String(order.orderId ?? ''),
       instrument,
       side: order.side as OrderSide,
       quantityLots: numberOrZero(order.quantity) / spec.contractSize,
@@ -297,6 +481,11 @@ export class PaperTradingService {
       stopLoss: numberOrZero(order.stopPrice),
       targetPrice: numberOrZero(order.targetPrice),
       createdAt: String(order.createdAt ?? this.now().toISOString()),
+      riskAmount:
+        typeof order.riskAmount === 'number'
+          ? order.riskAmount
+          : Math.abs(numberOrZero(order.entryPrice) - numberOrZero(order.stopPrice)) *
+            numberOrZero(order.quantity),
     };
   }
 
@@ -305,159 +494,201 @@ export class PaperTradingService {
     const spec = INSTRUMENTS[input.instrument];
     const riskPct = input.riskPct ?? this.riskConfig.riskPerTradePct;
     const riskAmount = (equity * riskPct) / 100;
-    const stopDistance = Math.abs(input.entryPrice - input.stopPrice);
+    const stopDistance = D(input.entryPrice).minus(input.stopPrice).abs().toNumber();
     if (stopDistance <= 0) return 0;
-    const lots = Math.max(spec.minLot, riskAmount / (stopDistance * spec.contractSize));
-    const roundedLots = Number(lots.toFixed(2));
+    const roundTripCommission = this.env.PAPER_COMMISSION_PER_LOT * 2;
+    const riskPerLot = D(stopDistance).times(spec.contractSize).plus(roundTripCommission);
+    const lots = D(riskAmount).div(riskPerLot).toNumber();
+    const roundedLots = roundDownToStep(lots, spec.lotStep);
     return unitsFromLots(input.instrument, roundedLots);
   }
 
-  async createOrder(input: CreateOrderInput): Promise<CreateOrderResult> {
-    const existing = await this.orders.findOne({ idempotencyKey: input.idempotencyKey });
-    if (existing) {
-      return {
-        order: existing,
-        position: null,
-        risk: (existing.riskDecision as RiskGateResult | undefined) ?? emptyRisk(),
-        duplicate: true,
-      };
-    }
-
-    const spec = INSTRUMENTS[input.instrument];
-    const quantity = round(this.deriveQuantity(input, (await this.getAccountState()).equity), 2);
-    const [quote, killSwitch, account, nextHighImpactMinutes] = await Promise.all([
-      this.getQuote(input.instrument),
-      this.getKillSwitch(),
-      this.getAccountState(),
-      this.nextHighImpactMinutes(input.instrument),
-    ]);
-
-    const risk = evaluateRisk({
-      instrument: input.instrument,
-      side: input.side,
-      entry: input.entryPrice,
-      stop: input.stopPrice,
-      target: input.targetPrice,
-      quantityLots: quantity / spec.contractSize,
-      equity: account.equity,
-      dailyPnL: account.dailyPnL,
-      openPositions: account.openPositions,
-      openOrders: account.openOrders,
-      spreadPips: quote.spreadPips,
-      nextHighImpactMinutes,
-      killSwitch,
-      riskConfig: this.riskConfig,
-      correlationThreshold: 0.7,
-    });
-
-    if (!risk.approved) {
+  private validateQuantity(instrument: InstrumentSymbol, quantity: number): number {
+    const spec = INSTRUMENTS[instrument];
+    const lots = quantity / spec.contractSize;
+    const normalized = roundDownToStep(lots, spec.lotStep);
+    if (
+      normalized < spec.minLot ||
+      normalized > spec.maxLot ||
+      Math.abs(normalized - lots) > 1e-8
+    ) {
       throw new PaperRiskRejectedError(
-        risk.code ?? 'RISK_REJECTED',
-        risk.reasons[0] ?? 'Trade rejected by risk limits',
-        {
-          checks: risk.checks,
-          riskAmount: risk.riskAmount,
-          riskPct: risk.riskPct,
-          rewardRisk: risk.rewardRisk,
-          leverage: risk.leverage,
-        },
+        'INVALID_PLAN',
+        `Quantity must be between ${spec.minLot} and ${spec.maxLot} lots in ${spec.lotStep}-lot steps`,
       );
     }
-
-    const createdAt = this.now().toISOString();
-    const orderId = `order_${randomUUID()}`;
-    const order: Doc = {
-      id: orderId,
-      orderId,
-      idempotencyKey: input.idempotencyKey,
-      status: input.type === 'market' ? 'filled' : 'pending',
-      type: input.type,
-      instrument: input.instrument,
-      side: input.side,
-      entryPrice: input.entryPrice,
-      stopPrice: input.stopPrice,
-      targetPrice: input.targetPrice,
-      quantity,
-      requestedLimitPrice: input.limitPrice ?? null,
-      createdAt,
-      filledAt: null,
-      filledPrice: null,
-      closedAt: null,
-      closePrice: null,
-      notes: input.notes ?? '',
-      commission: 0,
-      slippage: 0,
-      spreadAtEntry: quote.spreadPips,
-      riskDecision: { ...risk, computedAt: createdAt },
-    };
-
-    let position: Doc | null = null;
-    if (input.type === 'market') {
-      if (quote.bid === null || quote.ask === null) {
-        throw new PaperRiskRejectedError(
-          'QUOTE_UNAVAILABLE',
-          'A live quote is required to fill a market order',
-        );
-      }
-      const filled = this.buildFill(order, quote.bid, quote.ask);
-      Object.assign(order, filled.order);
-      position = filled.position;
-      await this.positions.insertOne(position);
-    }
-
-    try {
-      await this.orders.insertOne(order);
-    } catch (error) {
-      // A concurrent duplicate submission may have won the unique index race.
-      const raced = await this.orders.findOne({ idempotencyKey: input.idempotencyKey });
-      if (raced) {
-        return {
-          order: raced,
-          position: null,
-          risk,
-          duplicate: true,
-        };
-      }
-      throw error;
-    }
-
-    this.logger?.info?.(
-      { orderId: order.orderId, instrument: input.instrument, side: input.side },
-      'Paper order created',
-    );
-    return { order, position, risk, duplicate: false };
+    return unitsFromLots(instrument, normalized);
   }
 
-  private buildFill(
+  async createOrder(input: CreateOrderInput): Promise<CreateOrderResult> {
+    const alreadyCreated = await this.orders.findOne({ idempotencyKey: input.idempotencyKey });
+    if (alreadyCreated) return this.duplicateOrderResult(alreadyCreated);
+    const markQuotes = await this.getQuotes(INSTRUMENT_SYMBOLS);
+    const quote = markQuotes.get(input.instrument) ?? (await this.getQuote(input.instrument));
+    this.requireQuote(quote);
+    const event = await this.eventRisk(input.instrument);
+
+    try {
+      return await withPaperTransaction(this.db, async (session) => {
+        const existing = await this.orders.findOne(
+          { idempotencyKey: input.idempotencyKey },
+          { session },
+        );
+        if (existing) return this.duplicateOrderResult(existing, session);
+
+        const spec = INSTRUMENTS[input.instrument];
+        const effectiveEntry =
+          input.type === 'market'
+            ? entryFillPrice(
+                input.side,
+                quote.bid!,
+                quote.ask!,
+                this.env.PAPER_SLIPPAGE_PIPS,
+                input.instrument,
+              )
+            : (input.limitPrice ?? input.entryPrice);
+        await this.markToMarket(session, markQuotes);
+        const state = await this.getAccountState(session);
+        this.assertFreshAccount(state);
+        const quantity = this.validateQuantity(
+          input.instrument,
+          this.deriveQuantity({ ...input, entryPrice: effectiveEntry }, state.equity),
+        );
+        const { risk } = await this.evaluatePlan(
+          {
+            instrument: input.instrument,
+            side: input.side,
+            entry: effectiveEntry,
+            stop: input.stopPrice,
+            target: input.targetPrice,
+            quantity,
+            quote,
+            projectedDailyCost:
+              input.type === 'market'
+                ? this.env.PAPER_COMMISSION_PER_LOT * (quantity / spec.contractSize)
+                : 0,
+            event,
+            markQuotes,
+            account: state,
+          },
+          session,
+        );
+        this.rejectRisk(risk);
+
+        const createdAt = this.now().toISOString();
+        const orderId = `order_${randomUUID()}`;
+        const order: Doc = {
+          id: orderId,
+          orderId,
+          idempotencyKey: input.idempotencyKey,
+          status: input.type === 'market' ? 'filled' : 'pending',
+          type: input.type,
+          instrument: input.instrument,
+          side: input.side,
+          entryPrice: effectiveEntry,
+          requestedEntryPrice: input.entryPrice,
+          stopPrice: input.stopPrice,
+          targetPrice: input.targetPrice,
+          quantity,
+          riskAmount: risk.riskAmount,
+          requestedLimitPrice: input.type === 'limit' ? effectiveEntry : null,
+          createdAt,
+          filledAt: null,
+          filledPrice: null,
+          closedAt: null,
+          closePrice: null,
+          notes: input.notes ?? '',
+          commission: 0,
+          slippage: 0,
+          spreadAtEntry: quote.spreadPips,
+          riskDecision: { ...risk, computedAt: createdAt },
+          lifecycleVersion: 1,
+          lifecycleState: input.type === 'market' ? 'filling' : 'pending',
+          positionId: null,
+        };
+
+        let position: Doc | null = null;
+        if (input.type === 'market') {
+          const filled = this.buildFill(order, quote);
+          Object.assign(order, filled.order);
+          position = filled.position;
+          order.positionId = position.positionId;
+        }
+
+        await this.orders.insertOne(order, { session });
+        if (position) {
+          await this.positions.insertOne(position, { session });
+          await this.orders.updateOne(
+            { orderId, status: 'filled' },
+            { $set: { lifecycleState: 'complete' } },
+            { session },
+          );
+          order.lifecycleState = 'complete';
+        }
+
+        this.logger?.info?.(
+          { orderId: order.orderId, instrument: input.instrument, side: input.side },
+          'Paper order created',
+        );
+        return { order, position, risk, duplicate: false };
+      });
+    } catch (error) {
+      const raced = await this.orders.findOne({ idempotencyKey: input.idempotencyKey });
+      if (raced) return this.duplicateOrderResult(raced);
+      throw error;
+    }
+  }
+
+  private async duplicateOrderResult(
     order: Doc,
-    bid: number,
-    ask: number,
-  ): { order: Doc; position: Doc } {
+    session?: ClientSession,
+  ): Promise<CreateOrderResult> {
+    const position = order.positionId
+      ? await this.positions.findOne({ positionId: order.positionId }, { session })
+      : await this.positions.findOne({ orderId: order.orderId, status: 'open' }, { session });
+    return {
+      order,
+      position,
+      risk: (order.riskDecision as RiskGateResult | undefined) ?? emptyRisk(),
+      duplicate: true,
+    };
+  }
+
+  private buildFill(order: Doc, context: QuoteContext): { order: Doc; position: Doc } {
+    const source = this.requireQuote(context);
+    const { bid, ask } = source;
     const instrument = order.instrument as InstrumentSymbol;
     const side = order.side as OrderSide;
     const quantity = numberOrZero(order.quantity);
+    const isLimit = order.type === 'limit';
     const costs = calculateFillCosts(instrument, quantity, {
       commissionPerLot: this.env.PAPER_COMMISSION_PER_LOT,
-      slippagePips: this.env.PAPER_SLIPPAGE_PIPS,
+      slippagePips: isLimit ? 0 : this.env.PAPER_SLIPPAGE_PIPS,
     });
-    const fillPrice = round(
-      entryFillPrice(
-        side,
-        bid,
-        ask,
-        this.env.PAPER_SLIPPAGE_PIPS,
-        instrument,
-      ),
+    const marketFillPrice = round(
+      entryFillPrice(side, bid, ask, this.env.PAPER_SLIPPAGE_PIPS, instrument),
       INSTRUMENTS[instrument].pricePrecision,
     );
+    const limit = numberOrZero(order.requestedLimitPrice ?? order.entryPrice);
+    const fillPrice = isLimit
+      ? round(
+          side === 'buy' ? Math.min(limit, ask) : Math.max(limit, bid),
+          INSTRUMENTS[instrument].pricePrecision,
+        )
+      : marketFillPrice;
     const filledAt = this.now().toISOString();
     const stopPrice = numberOrZero(order.stopPrice);
-    const riskAmount = round(Math.abs(numberOrZero(order.entryPrice) - stopPrice) * quantity);
+    const grossRisk = round(Math.abs(fillPrice - stopPrice) * quantity);
+    const riskAmount = round(grossRisk + 2 * costs.commission);
+    const currentPrice = side === 'buy' ? bid : ask;
+    const unrealized = calculateUnrealizedPnl(side, fillPrice, currentPrice, quantity);
 
-    const positionId = `pos_${randomUUID()}`;
+    const positionId = `pos_${String(order.orderId)}`;
     return {
       order: {
         ...order,
+        accountingVersion: ACCOUNTING_VERSION,
+        fillQuote: source,
         status: 'filled',
         filledAt,
         filledPrice: fillPrice,
@@ -477,15 +708,23 @@ export class PaperTradingService {
         quantity,
         lots: costs.lots,
         entryPrice: fillPrice,
-        currentPrice: fillPrice,
+        currentPrice,
         stopPrice,
+        initialStopPrice: stopPrice,
+        initialRiskAmount: grossRisk,
         targetPrice: numberOrZero(order.targetPrice),
         riskAmount,
         entryCosts: costs.total,
+        entryCommission: costs.commission,
+        exitCommissionPerLot: this.env.PAPER_COMMISSION_PER_LOT,
+        accountingVersion: ACCOUNTING_VERSION,
         commission: costs.commission,
         slippage: costs.slippage,
-        unrealizedPnL: 0,
-        unrealizedPnLPct: 0,
+        unrealizedPnL: unrealized.pnl,
+        unrealizedPnLPct: unrealized.pct,
+        valuationStale: false,
+        valuationObservedAt: source.observedAt,
+        valuationProvider: source.provider.id,
         openedAt: filledAt,
         status: 'open',
         riskDecision: order.riskDecision ?? null,
@@ -493,52 +732,228 @@ export class PaperTradingService {
     };
   }
 
-  async fillOrder(
+  async fillOrder(orderId: string): Promise<{ order: Doc; position: Doc; duplicate: boolean }> {
+    const initial = await this.orders.findOne({ orderId });
+    if (!initial) throw new Error('NOT_FOUND');
+    if (initial.status !== 'pending') {
+      if (initial.status !== 'filled' && initial.status !== 'closed') {
+        throw new AppError(409, 'CONFLICT', 'Order is not fillable');
+      }
+      const position = initial.positionId
+        ? await this.positions.findOne({ positionId: initial.positionId })
+        : null;
+      return { order: initial, position: position ?? (null as unknown as Doc), duplicate: true };
+    }
+    const instrument = initial.instrument as InstrumentSymbol;
+    const markQuotes = await this.getQuotes(INSTRUMENT_SYMBOLS);
+    const quote = markQuotes.get(instrument) ?? (await this.getQuote(instrument));
+    const source = this.requireQuote(quote);
+    const event = await this.eventRisk(instrument);
+    return withPaperTransaction(this.db, async (session) => {
+      const existing = await this.orders.findOne({ orderId }, { session });
+      if (!existing) throw new Error('NOT_FOUND');
+      if (existing.status !== 'pending') {
+        if (existing.status !== 'filled' && existing.status !== 'closed') {
+          throw new AppError(409, 'CONFLICT', 'Order is not fillable');
+        }
+        const position = existing.positionId
+          ? await this.positions.findOne({ positionId: existing.positionId }, { session })
+          : null;
+        return { order: existing, position: position ?? (null as unknown as Doc), duplicate: true };
+      }
+      const limit = numberOrZero(existing.requestedLimitPrice ?? existing.entryPrice);
+      if (
+        existing.type === 'limit' &&
+        (existing.side === 'buy' ? source.ask > limit : source.bid < limit)
+      ) {
+        throw new PaperRiskRejectedError(
+          'LIMIT_NOT_REACHED',
+          'The server quote has not reached the limit price',
+        );
+      }
+      const actualFill =
+        existing.type === 'limit'
+          ? existing.side === 'buy'
+            ? Math.min(limit, source.ask)
+            : Math.max(limit, source.bid)
+          : entryFillPrice(
+              existing.side as OrderSide,
+              source.bid,
+              source.ask,
+              this.env.PAPER_SLIPPAGE_PIPS,
+              instrument,
+            );
+      const quantity = numberOrZero(existing.quantity);
+      const { risk } = await this.evaluatePlan(
+        {
+          instrument,
+          side: existing.side as OrderSide,
+          entry: actualFill,
+          stop: numberOrZero(existing.stopPrice),
+          target: numberOrZero(existing.targetPrice),
+          quantity,
+          quote,
+          excludeOrderId: orderId,
+          projectedDailyCost:
+            (this.env.PAPER_COMMISSION_PER_LOT / INSTRUMENTS[instrument].contractSize) * quantity,
+          event,
+          markQuotes,
+        },
+        session,
+      );
+      this.rejectRisk(risk);
+      existing.riskDecision = { ...risk, computedAt: this.now().toISOString() };
+      const filled = this.buildFill(existing, quote);
+      filled.order.lifecycleState = 'complete';
+      filled.order.positionId = filled.position.positionId;
+      const orderUpdate = { ...filled.order };
+      delete orderUpdate._id;
+      const updated = unwrapFindOneAndUpdate<Doc>(
+        await this.orders.findOneAndUpdate(
+          { orderId, status: 'pending' },
+          { $set: orderUpdate },
+          { returnDocument: 'after', session },
+        ),
+      );
+      if (!updated) throw new AppError(409, 'CONFLICT', 'Pending order changed during fill');
+      const position: Doc = { ...filled.position, orderId };
+      await this.positions.updateOne(
+        { positionId: position.positionId },
+        { $setOnInsert: position },
+        { upsert: true, session },
+      );
+      const persisted = await this.positions.findOne(
+        { positionId: position.positionId },
+        { session },
+      );
+      return { order: updated, position: persisted ?? position, duplicate: false };
+    });
+  }
+
+  async modifyPendingOrder(
     orderId: string,
-    bid: number,
-    ask: number,
-  ): Promise<{ order: Doc; position: Doc; duplicate: boolean }> {
-    const existing = await this.orders.findOne({ orderId });
-    if (!existing) throw new Error('NOT_FOUND');
-    if (existing.status !== 'pending') {
-      return { order: existing, position: null as unknown as Doc, duplicate: true };
-    }
+    changes: {
+      stopPrice?: number;
+      targetPrice?: number;
+      quantity?: number;
+      notes?: string;
+    },
+  ): Promise<{ order: Doc; risk: RiskGateResult }> {
+    const initial = await this.orders.findOne({ orderId, status: 'pending' });
+    if (!initial) throw new AppError(409, 'CONFLICT', 'Order is no longer pending');
+    const instrument = initial.instrument as InstrumentSymbol;
+    const markQuotes = await this.getQuotes(INSTRUMENT_SYMBOLS);
+    const quote = markQuotes.get(instrument) ?? (await this.getQuote(instrument));
+    this.requireQuote(quote);
+    const event = await this.eventRisk(instrument);
+    return withPaperTransaction(this.db, async (session) => {
+      const order = await this.orders.findOne({ orderId, status: 'pending' }, { session });
+      if (!order) throw new AppError(409, 'CONFLICT', 'Order is no longer pending');
+      const entry = numberOrZero(order.requestedLimitPrice ?? order.entryPrice);
+      const spec = INSTRUMENTS[instrument];
+      const currentQuantity = numberOrZero(order.quantity);
+      const quantityLots =
+        changes.quantity === undefined
+          ? currentQuantity / spec.contractSize
+          : roundDownToStep(changes.quantity / spec.contractSize, spec.lotStep);
+      const quantity = unitsFromLots(instrument, quantityLots);
+      if (changes.quantity !== undefined && Math.abs(changes.quantity - quantity) > 1e-8) {
+        throw new PaperRiskRejectedError(
+          'INVALID_PLAN',
+          'Quantity must be an exact supported lot increment',
+        );
+      }
+      const stopPrice = changes.stopPrice ?? numberOrZero(order.stopPrice);
+      const targetPrice = changes.targetPrice ?? numberOrZero(order.targetPrice);
+      await this.markToMarket(session, markQuotes);
+      const account = await this.getAccountState(session);
+      this.assertFreshAccount(account);
+      const { risk } = await this.evaluatePlan(
+        {
+          instrument,
+          side: order.side as OrderSide,
+          entry,
+          stop: stopPrice,
+          target: targetPrice,
+          quantity,
+          quote,
+          excludeOrderId: orderId,
+          event,
+          markQuotes,
+          account,
+        },
+        session,
+      );
+      this.rejectRisk(risk);
+      const update: Doc = {
+        ...changes,
+        quantity,
+        riskAmount: risk.riskAmount,
+        riskDecision: { ...risk, computedAt: this.now().toISOString() },
+      };
+      const updated = unwrapFindOneAndUpdate<Doc>(
+        await this.orders.findOneAndUpdate(
+          { orderId, status: 'pending' },
+          { $set: update },
+          { returnDocument: 'after', session },
+        ),
+      );
+      if (!updated) throw new AppError(409, 'CONFLICT', 'Order changed during risk revalidation');
+      return { order: updated, risk };
+    });
+  }
 
-    const filled = this.buildFill(existing, bid, ask);
-    const updateResult = await this.orders.findOneAndUpdate(
-      { orderId, status: 'pending' },
-      { $set: filled.order },
-      { returnDocument: 'after' },
-    );
-    const updated = unwrapFindOneAndUpdate<Doc>(updateResult);
-    if (!updated) {
-      const raced = await this.orders.findOne({ orderId });
-      if (!raced) throw new Error('NOT_FOUND');
-      return { order: raced, position: null as unknown as Doc, duplicate: true };
-    }
-
-    const position = { ...filled.position, orderId };
-    await this.positions.insertOne(position);
-    return { order: updated, position, duplicate: false };
+  async cancelPendingOrder(orderId: string): Promise<Doc> {
+    return withPaperTransaction(this.db, async (session) => {
+      const order = await this.orders.findOne({ orderId }, { session });
+      if (!order) throw new AppError(404, 'NOT_FOUND', 'Order not found');
+      if (order.status === 'cancelled') return order;
+      if (order.status !== 'pending')
+        throw new AppError(409, 'CONFLICT', 'Order is no longer pending');
+      const cancelled = unwrapFindOneAndUpdate<Doc>(
+        await this.orders.findOneAndUpdate(
+          { orderId, status: 'pending' },
+          {
+            $set: {
+              status: 'cancelled',
+              lifecycleState: 'cancelled',
+              closedAt: this.now().toISOString(),
+            },
+          },
+          { returnDocument: 'after', session },
+        ),
+      );
+      if (!cancelled) throw new AppError(409, 'CONFLICT', 'Order changed during cancellation');
+      return cancelled;
+    });
   }
 
   async markToMarket(
-    quotes?: Map<InstrumentSymbol, QuoteContext>,
+    session?: ClientSession,
+    suppliedQuotes?: Map<InstrumentSymbol, QuoteContext>,
   ): Promise<{ positions: Doc[]; unrealizedPnL: number }> {
-    const open = await this.positions.find({ status: 'open' }).toArray();
-    const instruments = [...new Set(open.map((position) => position.instrument as InstrumentSymbol))];
-    const quoteMap = quotes ?? (await this.getQuotes(instruments));
+    const open = await this.positions.find({ status: 'open' }, { session }).toArray();
+    const instruments = [
+      ...new Set(open.map((position) => position.instrument as InstrumentSymbol)),
+    ];
+    const quoteMap = suppliedQuotes ?? (await this.getQuotes(instruments));
+    return this.updateMarks(open, quoteMap, session);
+  }
 
+  private async updateMarks(
+    open: Doc[],
+    quoteMap: Map<InstrumentSymbol, QuoteContext>,
+    session?: ClientSession,
+  ): Promise<{
+    positions: Doc[];
+    unrealizedPnL: number;
+  }> {
     let total = 0;
     for (const position of open) {
       const instrument = position.instrument as InstrumentSymbol;
       const quote = quoteMap.get(instrument);
       const side = position.side as OrderSide;
-      const price = quote
-        ? side === 'buy'
-          ? quote.bid
-          : quote.ask
-        : null;
+      const price = quote ? (side === 'buy' ? quote.bid : quote.ask) : null;
       const currentPrice =
         price ??
         (typeof position.currentPrice === 'number'
@@ -554,6 +969,12 @@ export class PaperTradingService {
       position.currentPrice = currentPrice;
       position.unrealizedPnL = pnl.pnl;
       position.unrealizedPnLPct = pnl.pct;
+      const valuationStale = price === null;
+      position.valuationStale = valuationStale;
+      position.valuationObservedAt = quote?.quotedAt ?? position.valuationObservedAt ?? null;
+      position.valuationReason = valuationStale
+        ? (quote?.rejectionReason ?? 'Server quote unavailable')
+        : null;
       await this.positions.updateOne(
         { positionId: position.positionId },
         {
@@ -561,17 +982,19 @@ export class PaperTradingService {
             currentPrice,
             unrealizedPnL: pnl.pnl,
             unrealizedPnLPct: pnl.pct,
+            valuationStale,
+            valuationObservedAt: position.valuationObservedAt,
+            valuationReason: position.valuationReason,
           },
         },
+        { session },
       );
     }
 
     return { positions: open, unrealizedPnL: round(total) };
   }
 
-  async evaluateTriggers(
-    quotes?: Map<InstrumentSymbol, QuoteContext>,
-  ): Promise<{
+  async evaluateTriggers(): Promise<{
     evaluated: number;
     closed: Array<{
       positionId: string;
@@ -582,8 +1005,11 @@ export class PaperTradingService {
     }>;
   }> {
     const open = await this.positions.find({ status: 'open' }).toArray();
-    const instruments = [...new Set(open.map((position) => position.instrument as InstrumentSymbol))];
-    const quoteMap = quotes ?? (await this.getQuotes(instruments));
+    const instruments = [
+      ...new Set(open.map((position) => position.instrument as InstrumentSymbol)),
+    ];
+    const quoteMap = await this.getQuotes(instruments);
+    await this.updateMarks(open, quoteMap);
     const closed: Array<{
       positionId: string;
       instrument: InstrumentSymbol;
@@ -610,20 +1036,13 @@ export class PaperTradingService {
       }
       if (!reason) continue;
 
-      const exitPrice = round(
-        exitFillPrice(side, quote.bid, quote.ask, this.env.PAPER_SLIPPAGE_PIPS, instrument),
-        INSTRUMENTS[instrument].pricePrecision,
-      );
-      const result = await this.closePosition(String(position.positionId), {
-        closePrice: exitPrice,
-        reason,
-      });
+      const result = await this.closeAtQuote(position, quote, reason);
       if (result) {
         closed.push({
           positionId: result.trade.positionId as string,
           instrument,
           reason,
-          exitPrice,
+          exitPrice: result.trade.exitPrice as number,
           realizedPnL: result.trade.realizedPnL as number,
         });
       }
@@ -634,96 +1053,142 @@ export class PaperTradingService {
 
   async closePosition(
     positionId: string,
-    options: { closePrice?: number; reason: 'manual' | 'stop' | 'target' },
+    options: { reason: 'manual' | 'stop' | 'target' },
   ): Promise<{ position: Doc; trade: Doc } | null> {
     const position = await this.positions.findOne({ positionId });
     if (!position) throw new Error('NOT_FOUND');
-    if (position.status !== 'open') throw new Error('ALREADY_CLOSED');
-
-    const instrument = position.instrument as InstrumentSymbol;
-    const side = position.side as OrderSide;
-    let closePrice = options.closePrice;
-    if (closePrice === undefined) {
-      const quote = await this.getQuote(instrument);
-      if (quote.bid === null || quote.ask === null) {
-        throw new Error('QUOTE_UNAVAILABLE');
-      }
-      closePrice = round(
-        exitFillPrice(side, quote.bid, quote.ask, this.env.PAPER_SLIPPAGE_PIPS, instrument),
-        INSTRUMENTS[instrument].pricePrecision,
-      );
+    if (position.status === 'closed') {
+      const trade = await this.trades.findOne({ positionId });
+      if (trade) return { position, trade };
+      throw new AppError(503, 'LIFECYCLE_INCOMPLETE', 'Closed position is missing its trade');
     }
+    if (position.status !== 'open')
+      throw new AppError(409, 'CONFLICT', 'Position is already closing');
 
-    const quantity = numberOrZero(position.quantity);
-    const exitCosts = calculateFillCosts(instrument, quantity, {
-      commissionPerLot: this.env.PAPER_COMMISSION_PER_LOT,
-      slippagePips: this.env.PAPER_SLIPPAGE_PIPS,
-    });
-    const pnl = calculateClosedPnl({
-      instrument,
-      side,
-      entryPrice: numberOrZero(position.entryPrice),
-      exitPrice: closePrice,
-      stopPrice: numberOrZero(position.stopPrice),
-      quantityUnits: quantity,
-      entryCosts: numberOrZero(position.entryCosts),
-      exitCosts: exitCosts.total,
-    });
+    return this.closeAtQuote(
+      position,
+      await this.getQuote(position.instrument as InstrumentSymbol),
+      options.reason,
+    );
+  }
 
-    const closedAt = this.now().toISOString();
-    const updateResult = await this.positions.findOneAndUpdate(
-      { positionId, status: 'open' },
-      {
-        $set: {
-          status: 'closed',
-          currentPrice: closePrice,
-          closedAt,
-          unrealizedPnL: 0,
-          unrealizedPnLPct: 0,
-          exitCosts: exitCosts.total,
+  private async closeAtQuote(
+    position: Doc,
+    context: QuoteContext,
+    reason: 'manual' | 'stop' | 'target',
+  ): Promise<{ position: Doc; trade: Doc }> {
+    const positionId = String(position.positionId);
+    return withPaperTransaction(this.db, async (session) => {
+      const current = await this.positions.findOne({ positionId }, { session });
+      if (!current) throw new Error('NOT_FOUND');
+      if (current.status === 'closed') {
+        const previousTrade = await this.trades.findOne({ positionId }, { session });
+        if (previousTrade) return { position: current, trade: previousTrade };
+        throw new AppError(503, 'LIFECYCLE_INCOMPLETE', 'Closed position is missing its trade');
+      }
+      if (current.status !== 'open')
+        throw new AppError(409, 'CONFLICT', 'Position is already closing');
+      const source = this.requireQuote(context);
+      const instrument = current.instrument as InstrumentSymbol;
+      const side = current.side as OrderSide;
+      const closePrice = exitFillPrice(
+        side,
+        source.bid,
+        source.ask,
+        this.env.PAPER_SLIPPAGE_PIPS,
+        instrument,
+      );
+
+      const quantity = numberOrZero(current.quantity);
+      const exitCosts = calculateFillCosts(instrument, quantity, {
+        commissionPerLot:
+          typeof current.exitCommissionPerLot === 'number'
+            ? current.exitCommissionPerLot
+            : this.env.PAPER_COMMISSION_PER_LOT,
+        slippagePips: this.env.PAPER_SLIPPAGE_PIPS,
+      });
+      const pnl = calculateClosedPnl({
+        instrument,
+        side,
+        entryPrice: numberOrZero(current.entryPrice),
+        exitPrice: closePrice,
+        stopPrice: numberOrZero(current.initialStopPrice ?? current.stopPrice),
+        quantityUnits: quantity,
+        entryCosts: entryCommission(current),
+        exitCosts: exitCosts.total,
+        initialRiskAmount:
+          typeof current.initialRiskAmount === 'number' ? current.initialRiskAmount : undefined,
+      });
+
+      const closedAt = this.now().toISOString();
+      const updateResult = await this.positions.findOneAndUpdate(
+        { positionId, status: 'open' },
+        {
+          $set: {
+            status: 'closed',
+            lifecycleState: 'closed',
+            currentPrice: closePrice,
+            closedAt,
+            unrealizedPnL: 0,
+            unrealizedPnLPct: 0,
+            exitCosts: exitCosts.total,
+          },
         },
-      },
-      { returnDocument: 'after' },
-    );
-    const updatedPosition = unwrapFindOneAndUpdate<Doc>(updateResult);
-    if (!updatedPosition) throw new Error('ALREADY_CLOSED');
+        { returnDocument: 'after', session },
+      );
+      const updatedPosition = unwrapFindOneAndUpdate<Doc>(updateResult);
+      if (!updatedPosition) throw new AppError(409, 'CONFLICT', 'Position changed during closure');
 
-    await this.orders.updateOne(
-      { orderId: position.orderId },
-      { $set: { status: 'closed', closePrice, closedAt } },
-    );
+      await this.orders.updateOne(
+        { orderId: current.orderId },
+        { $set: { status: 'closed', lifecycleState: 'closed', closePrice, closedAt } },
+        { session },
+      );
 
-    const order = await this.orders.findOne({ orderId: position.orderId });
-    const tradeId = `trade_${randomUUID()}`;
-    const trade: Doc = {
-      id: tradeId,
-      tradeId,
-      orderId: position.orderId,
-      positionId,
-      instrument,
-      side,
-      entryPrice: numberOrZero(position.entryPrice),
-      exitPrice: closePrice,
-      quantity,
-      lots: numberOrZero(position.lots),
-      grossPnL: pnl.grossPnL,
-      costs: pnl.costs,
-      realizedPnL: pnl.netPnL,
-      pnLPct: pnl.pnlPct,
-      rMultiple: pnl.rMultiple,
-      realizedPnLPct: pnl.pnlPct,
-      openedAt: String(position.openedAt ?? order?.createdAt ?? closedAt),
-      duration: formatDuration(
-        Date.parse(closedAt) - Date.parse(String(position.openedAt ?? closedAt)),
-      ),
-      createdAt: order?.createdAt ?? position.openedAt ?? closedAt,
-      closedAt,
-      closeReason: options.reason,
-      notes: '',
-    };
-    await this.trades.insertOne(trade);
+      const order = await this.orders.findOne({ orderId: current.orderId }, { session });
+      const tradeId = `trade_${positionId}`;
+      const trade: Doc = {
+        id: tradeId,
+        tradeId,
+        orderId: current.orderId,
+        positionId,
+        instrument,
+        side,
+        entryPrice: numberOrZero(current.entryPrice),
+        exitPrice: closePrice,
+        quantity,
+        lots: numberOrZero(current.lots),
+        accountingVersion:
+          current.accountingVersion === ACCOUNTING_VERSION ? ACCOUNTING_VERSION : 1,
+        entryCommission: entryCommission(current),
+        exitCommission: exitCosts.commission,
+        slippage: round(numberOrZero(current.slippage) + exitCosts.slippage),
+        initialRiskAmount: current.initialRiskAmount ?? pnlRiskAmount(current),
+        exitQuote: source,
+        grossPnL: pnl.grossPnL,
+        costs: pnl.costs,
+        realizedPnL: pnl.netPnL,
+        pnLPct: pnl.pnlPct,
+        rMultiple: pnl.rMultiple,
+        realizedPnLPct: pnl.pnlPct,
+        openedAt: String(current.openedAt ?? order?.createdAt ?? closedAt),
+        duration: formatDuration(
+          Date.parse(closedAt) - Date.parse(String(current.openedAt ?? closedAt)),
+        ),
+        createdAt: order?.createdAt ?? current.openedAt ?? closedAt,
+        closedAt,
+        closeReason: reason,
+        notes: '',
+      };
+      await this.trades.updateOne(
+        { positionId },
+        { $setOnInsert: trade },
+        { upsert: true, session },
+      );
+      const persistedTrade = await this.trades.findOne({ positionId }, { session });
 
-    return { position: updatedPosition, trade };
+      return { position: updatedPosition, trade: persistedTrade ?? trade };
+    });
   }
 
   async analytics(): Promise<{
@@ -740,6 +1205,11 @@ export class PaperTradingService {
     totalR: number | null;
     averageWin: number;
     averageLoss: number;
+    wins: number;
+    losses: number;
+    breakeven: number;
+    equity: number;
+    legacyTrades: number;
   }> {
     const [trades, openPositions, account] = await Promise.all([
       this.trades.find({}).sort({ closedAt: 1 }).toArray(),
@@ -747,43 +1217,49 @@ export class PaperTradingService {
       this.getAccountState(),
     ]);
 
-    const results = trades.map((trade) => numberOrZero(trade.realizedPnL));
-    const wins = results.filter((value) => value > 0);
-    const losses = results.filter((value) => value < 0);
-    const totalWins = round(wins.reduce((sum, value) => sum + value, 0));
-    const totalLosses = round(Math.abs(losses.reduce((sum, value) => sum + value, 0)));
-    const rs = trades
-      .map((trade) => (typeof trade.rMultiple === 'number' ? trade.rMultiple : null))
-      .filter((value): value is number => value !== null);
-
-    let running = this.env.PAPER_STARTING_BALANCE;
-    let peak = running;
-    let maxDD = 0;
-    for (const trade of trades) {
-      running += numberOrZero(trade.realizedPnL);
-      peak = Math.max(peak, running);
-      maxDD = Math.max(maxDD, ((peak - running) / peak) * 100);
-    }
-
-    const totalRealizedPnL = round(results.reduce((sum, value) => sum + value, 0));
+    const metrics = computePerformanceMetrics(
+      trades.map((trade) => ({
+        pnl: numberOrZero(trade.realizedPnL),
+        rMultiple: typeof trade.rMultiple === 'number' ? trade.rMultiple : null,
+      })),
+      this.env.PAPER_STARTING_BALANCE,
+    );
 
     return {
       totalTrades: trades.length,
       openTrades: openPositions.length,
       closedTrades: trades.length,
-      winRate: trades.length > 0 ? round((wins.length / trades.length) * 100) : 0,
-      profitFactor: totalLosses > 0 ? round(totalWins / totalLosses) : totalWins > 0 ? null : null,
-      expectancy: trades.length > 0 ? round(totalRealizedPnL / trades.length) : 0,
-      maxDD: round(maxDD),
-      totalRealizedPnL,
-      accountBalance: round(account.startingBalance + totalRealizedPnL + account.unrealizedPnL),
-      averageR:
-        rs.length > 0 ? round(rs.reduce((sum, value) => sum + value, 0) / rs.length) : null,
-      totalR: rs.length > 0 ? round(rs.reduce((sum, value) => sum + value, 0)) : null,
-      averageWin: wins.length > 0 ? round(totalWins / wins.length) : 0,
-      averageLoss: losses.length > 0 ? round(totalLosses / losses.length) : 0,
+      winRate: metrics.winRate,
+      profitFactor: metrics.profitFactor,
+      expectancy: metrics.expectancy,
+      maxDD: metrics.maxDrawdownPct,
+      totalRealizedPnL: metrics.netPnl,
+      accountBalance: account.balance,
+      equity: account.equity,
+      averageR: metrics.averageR,
+      totalR: metrics.totalR,
+      averageWin: metrics.averageWin,
+      averageLoss: metrics.averageLoss,
+      wins: metrics.wins,
+      losses: metrics.losses,
+      breakeven: metrics.breakeven,
+      legacyTrades: trades.filter((trade) => trade.accountingVersion !== ACCOUNTING_VERSION).length,
     };
   }
+}
+
+function entryCommission(position: Doc): number {
+  // Legacy entryCosts included slippage that is already in entryPrice.
+  return numberOrZero(position.entryCommission ?? position.commission);
+}
+
+function pnlRiskAmount(position: Doc): number {
+  return round(
+    Math.abs(
+      numberOrZero(position.entryPrice) -
+        numberOrZero(position.initialStopPrice ?? position.stopPrice),
+    ) * numberOrZero(position.quantity),
+  );
 }
 
 function formatDuration(milliseconds: number): string {

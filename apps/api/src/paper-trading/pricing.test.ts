@@ -39,7 +39,7 @@ describe('paper pricing', () => {
     expect(costs.lots).toBe(1);
     expect(costs.commission).toBe(7);
     expect(costs.slippage).toBe(2);
-    expect(costs.total).toBe(9);
+    expect(costs.total).toBe(7); // Slippage is already embedded in fill prices.
   });
 
   it('deducts entry and exit costs from gross P&L and computes R', () => {
@@ -57,7 +57,7 @@ describe('paper pricing', () => {
     expect(result.costs).toBe(18);
     expect(result.netPnL).toBe(982);
     // Risk is (1.05 - 1.04) * 100,000 = $1,000, so 982/1000 = 0.982R.
-    expect(result.rMultiple).toBe(0.98);
+    expect(result.rMultiple).toBe(0.982);
   });
 
   it('computes unrealized P&L in USD for both directions', () => {

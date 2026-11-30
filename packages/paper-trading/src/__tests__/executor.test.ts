@@ -97,7 +97,7 @@ describe('OrderExecutor', () => {
 
       expect(result.success).toBe(true);
       expect(result.order.status).toBe('filled');
-      expect(result.order.filledPrice).toBe(1.0501); // Ask for buy
+      expect(result.order.filledPrice).toBe(1.05015); // Ask plus adverse slippage
     });
 
     it('should execute market order at bid price for sell', () => {
@@ -117,7 +117,7 @@ describe('OrderExecutor', () => {
 
       expect(result.success).toBe(true);
       expect(result.order.status).toBe('filled');
-      expect(result.order.filledPrice).toBe(1.0500); // Bid for sell
+      expect(result.order.filledPrice).toBe(1.04995); // Bid minus adverse slippage
     });
 
     it('should record fill time', () => {
@@ -146,7 +146,7 @@ describe('OrderExecutor', () => {
 
       const fill = executor.calculateFill('EUR/USD', 'buy', 1, 1.0500, 1.0501);
 
-      expect(fill.fillPrice).toBe(1.0501);
+      expect(fill.fillPrice).toBe(1.05015);
       expect(fill.spread).toBeGreaterThan(0);
     });
 

@@ -10,3 +10,4 @@ export * from './providers/swissquote.js';
 export * from './providers/yahoo.js';
 export * from './providers/twelvedata.js';
 export * from './providers/oanda.js';
+export * from './snapshot.js';

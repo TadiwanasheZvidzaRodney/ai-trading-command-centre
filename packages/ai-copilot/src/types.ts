@@ -4,7 +4,7 @@ export const AnalysisRequestSchema = z.object({
   instrument: z.string().min(1, 'Instrument required'),
   timeframe: z.string().min(1, 'Timeframe required'),
   lookback: z.number().int().positive('Lookback must be positive'),
-  model: z.enum(['gemini', 'ollama', 'auto']).optional().default('auto'),
+  model: z.enum(['gemini', 'ollama', 'openai-compatible', 'auto']).optional().default('auto'),
   temperature: z.number().min(0).max(2).optional().default(0.7),
   include_history: z.boolean().optional().default(false),
 });
@@ -26,11 +26,17 @@ export const EvidenceSchema = z.object({
     })
   ),
   quote: z.object({
-    bid: z.number().positive(),
-    ask: z.number().positive(),
+    bid: z.number().positive().nullable(),
+    ask: z.number().positive().nullable(),
     mid: z.number().positive(),
-    spread: z.number().nonnegative(),
+    spread: z.number().nonnegative().nullable(),
     fetched_at: z.string().datetime(),
+    observed_at: z.string().datetime().optional(),
+    provider: z.string().optional(),
+    quality: z.enum(['live', 'delayed', 'reference', 'proxy']).optional(),
+    age_seconds: z.number().nonnegative().optional(),
+    stale: z.boolean().optional(),
+    proxy: z.boolean().optional(),
   }),
   structure: z.object({
     trend: z.enum(['uptrend', 'downtrend', 'range']),
@@ -59,6 +65,23 @@ export const EvidenceSchema = z.object({
     })
   ),
   recent_news_themes: z.array(z.string()),
+  snapshot: z.object({
+    id: z.string(),
+    input_hash: z.string(),
+    as_of: z.string().datetime(),
+    provider: z.string(),
+    quality: z.string(),
+    proxy: z.boolean(),
+    closed_only: z.literal(true),
+    limitations: z.array(z.string()),
+  }).optional(),
+  indicator_values: z.record(z.string(), z.union([
+    z.number().finite(), z.record(z.string(), z.number().finite().nullable()),
+  ])).optional(),
+  source_status: z.object({
+    calendar: z.enum(['available', 'unavailable']),
+    news: z.enum(['available', 'unavailable']),
+  }).optional(),
 });
 
 export type Evidence = z.infer<typeof EvidenceSchema>;
@@ -92,7 +115,18 @@ export interface HealthCheckResult {
 }
 
 export interface ProviderConfig {
+  /**
+   * When set, only the selected provider is registered. Legacy callers that
+   * omit this field keep the original behaviour (Gemini when a key is present,
+   * plus Ollama).
+   */
+  provider?: 'disabled' | 'ollama' | 'gemini' | 'openai-compatible';
   geminiApiKey?: string;
+  geminiModel?: string;
   ollamaBaseUrl?: string;
   ollamaModel?: string;
+  openaiBaseUrl?: string;
+  openaiApiKey?: string;
+  openaiModel?: string;
+  timeoutMs?: number;
 }

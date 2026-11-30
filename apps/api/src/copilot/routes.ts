@@ -1,12 +1,22 @@
+import { apiSuccess } from '@atc/shared';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { ZodError } from 'zod';
 import { analyzeRequestSchema, historyRequestSchema } from './types.js';
 import { AppError, zodDetails } from '../errors.js';
 
+export interface AIAnalysisHealth {
+  status: 'ok' | 'degraded';
+  latencyMs: number;
+  message?: string;
+  lastSuccessAt?: string | null;
+  lastErrorAt?: string | null;
+  lastError?: string | null;
+}
+
 export interface AIAnalysisService {
   analyze(query: unknown): Promise<unknown>;
   getHistory(query: unknown): Promise<unknown[]>;
-  healthCheck(): Promise<{ status: string; latencyMs: number }>;
+  healthCheck(): Promise<AIAnalysisHealth>;
 }
 
 interface CopilotRouteOptions {
@@ -25,15 +35,8 @@ export async function registerCopilotRoutes(
 
     try {
       const query = analyzeRequestSchema.parse(request.body);
-
-      // Call AIAnalysisService.analyze()
       const report = await aiAnalysis.analyze(query);
-
-      return {
-        status: 'ok',
-        data: report,
-        timestamp: new Date().toISOString(),
-      };
+      return apiSuccess(report);
     } catch (error) {
       if (error instanceof AppError) {
         throw error;
@@ -51,15 +54,8 @@ export async function registerCopilotRoutes(
 
     try {
       const query = historyRequestSchema.parse(request.body);
-
-      // Query past reports for this instrument/timeframe
       const reports = await aiAnalysis.getHistory(query);
-
-      return {
-        status: 'ok',
-        data: { reports },
-        timestamp: new Date().toISOString(),
-      };
+      return apiSuccess({ reports });
     } catch (error) {
       if (error instanceof AppError) {
         throw error;

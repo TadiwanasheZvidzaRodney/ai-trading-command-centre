@@ -5,6 +5,7 @@ import type {
   BacktestTrade,
   CalendarFeed,
   CandleSeries,
+  CandleSnapshot,
   EquityPoint,
   Impact,
   Instrument,
@@ -131,10 +132,14 @@ export function useMarketQuotes() {
   });
 }
 
-export function useCandles(instrument: InstrumentSymbol | null, timeframe: Timeframe) {
+export function useCandles(
+  instrument: InstrumentSymbol | null,
+  timeframe: Timeframe,
+  limit = 200,
+) {
   return useApi<CandlesResponse>(
     instrument
-      ? `/api/v1/market/candles/${instrument}?timeframe=${timeframe}&limit=200`
+      ? `/api/v1/market/candles/${instrument}?timeframe=${timeframe}&limit=${limit}`
       : null,
     { refreshInterval: 60_000 },
   );
@@ -193,42 +198,37 @@ export function useCalendar(filters: CalendarFilters = {}) {
   });
 }
 
-export interface TechnicalApiResponse {
-  status: 'ok' | 'error';
-  data: TechnicalIndicators;
-  timestamp: string;
+export type TechnicalResponse = TechnicalIndicators;
+
+export interface AnalysisSnapshotResponse {
+  snapshot: CandleSnapshot;
+  analysis: TechnicalIndicators;
 }
 
-export type TechnicalResponse = TechnicalIndicators;
+export function useAnalysisSnapshot(
+  instrument: InstrumentSymbol | null, timeframe: Timeframe, lookback = 200,
+) {
+  return useApi<AnalysisSnapshotResponse>(instrument
+    ? `/api/v1/analysis/snapshot/${instrument}/${timeframe}?lookback=${lookback}` : null,
+  { refreshInterval: 60_000 });
+}
 
 export function useTechnical(
   instrument: InstrumentSymbol | null,
   timeframe: Timeframe,
   lookback = 200,
 ) {
-  const { data, error, isLoading, mutate } = useApi<TechnicalApiResponse>(
+  const { data, error, isLoading, mutate } = useApi<TechnicalIndicators>(
     instrument ? `/api/v1/technical/${instrument}/${timeframe}?lookback=${lookback}` : null,
     { refreshInterval: 60_000 },
   );
-  
+
   return {
-    data: data?.data ?? null,
+    data: data ?? null,
     error,
     isLoading,
     mutate,
   };
-}
-
-export interface StructureApiResponse {
-  status: 'ok' | 'error';
-  data: {
-    trend: Structure['trend'];
-    resistance_levels: Structure['resistance_levels'];
-    support_levels: Structure['support_levels'];
-    swing_high: Structure['swing_high'];
-    swing_low: Structure['swing_low'];
-  };
-  timestamp: string;
 }
 
 export interface StructureResponse {
@@ -241,26 +241,21 @@ export interface StructureResponse {
 export function useTechnicalStructure(
   instrument: InstrumentSymbol | null,
   timeframe: Timeframe,
+  lookback = 200,
 ) {
-  const { data, error, isLoading, mutate } = useApi<StructureApiResponse>(
-    instrument ? `/api/v1/technical/${instrument}/${timeframe}/structure` : null,
+  const { data, error, isLoading, mutate } = useApi<Structure>(
+    instrument
+      ? `/api/v1/technical/${instrument}/${timeframe}/structure?lookback=${lookback}`
+      : null,
     { refreshInterval: 60_000 },
   );
-  
+
   return {
-    data: data?.data ? { structure: data.data as Structure } : null,
+    data: data ? { structure: data } : null,
     error,
     isLoading,
     mutate,
   };
-}
-
-export interface PatternsApiResponse {
-  status: 'ok' | 'error';
-  data: {
-    patterns: PatternDetection[];
-  };
-  timestamp: string;
 }
 
 export interface PatternsResponse {
@@ -273,14 +268,17 @@ export interface PatternsResponse {
 export function useTechnicalPatterns(
   instrument: InstrumentSymbol | null,
   timeframe: Timeframe,
+  lookback = 200,
 ) {
-  const { data, error, isLoading, mutate } = useApi<PatternsApiResponse>(
-    instrument ? `/api/v1/technical/${instrument}/${timeframe}/patterns` : null,
+  const { data, error, isLoading, mutate } = useApi<{ patterns: PatternDetection[] }>(
+    instrument
+      ? `/api/v1/technical/${instrument}/${timeframe}/patterns?lookback=${lookback}`
+      : null,
     { refreshInterval: 60_000 },
   );
-  
+
   return {
-    data: data?.data ?? null,
+    data: data ?? null,
     error,
     isLoading,
     mutate,
@@ -293,7 +291,7 @@ export interface CopilotAnalysisRequest {
   instrument: InstrumentSymbol;
   timeframe: Timeframe;
   lookback: number;
-  model?: 'gemini' | 'ollama' | 'auto';
+  model?: 'gemini' | 'ollama' | 'openai-compatible' | 'auto';
   temperature?: number;
   include_history?: boolean;
 }
@@ -316,7 +314,14 @@ export interface CopilotAnalysisResponse {
     latest_candle_time: string;
     indicators_used: string[];
     patterns_detected: Array<{ type: string; confidence: number; candle_index: number }>;
-    quote: { bid: number; ask: number; mid: number; spread: number; fetched_at: string };
+    quote: Pick<Quote, 'bid' | 'ask' | 'mid' | 'spread'> & {
+      fetched_at: string;
+      provider?: string;
+      quality?: Quote['quality'];
+      age_seconds?: number;
+      stale?: boolean;
+      proxy?: boolean;
+    };
     structure: {
       trend: 'uptrend' | 'downtrend' | 'range';
       trend_strength: number;
@@ -344,7 +349,7 @@ export function useCopilotAnalysis(
 ) {
   const [isGenerating, setIsGenerating] = useState(false);
   const [data, setData] = useState<CopilotAnalysisResponse | null>(null);
-  const [error, setError] = useState<any>(null);
+  const [error, setError] = useState<Error | null>(null);
 
   const generate = useCallback(async () => {
     if (!instrument) return;
@@ -365,7 +370,7 @@ export function useCopilotAnalysis(
       );
       setData(response);
     } catch (err) {
-      setError(err);
+      setError(err instanceof Error ? err : new Error(String(err)));
     } finally {
       setIsGenerating(false);
     }
@@ -380,7 +385,7 @@ export function useCopilotHistory(
   limit: number = 10,
 ) {
   const [data, setData] = useState<CopilotHistoryResponse | null>(null);
-  const [error, setError] = useState<any>(null);
+  const [error, setError] = useState<Error | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
   const fetch = useCallback(async () => {
@@ -400,7 +405,7 @@ export function useCopilotHistory(
       );
       setData(response);
     } catch (err) {
-      setError(err);
+      setError(err instanceof Error ? err : new Error(String(err)));
     } finally {
       setIsLoading(false);
     }
@@ -421,6 +426,9 @@ export function useCopilotHistory(
 export interface PaperAccountResponse {
   startingBalance: number;
   currentBalance: number;
+  equity: number;
+  openEntryCosts: number;
+  valuationStale: boolean;
   realizedPnL: number;
   unrealizedPnL: number;
   totalPnL: number;
@@ -465,6 +473,9 @@ export interface PaperPosition {
   unrealizedPnL: number;
   unrealizedPnLPct: number;
   openedAt: string;
+  valuationStale?: boolean;
+  valuationObservedAt?: string | null;
+  valuationReason?: string | null;
 }
 
 export interface PaperTrade {
@@ -492,12 +503,21 @@ export interface PaperAnalyticsResponse {
   totalTrades: number;
   openTrades: number;
   closedTrades: number;
+  wins: number;
+  losses: number;
+  breakeven: number;
+  legacyTrades: number;
   winRate: number;
-  profitFactor: number;
+  profitFactor: number | null;
   expectancy: number;
   maxDD: number;
   totalRealizedPnL: number;
   accountBalance: number;
+  equity: number;
+  averageR?: number | null;
+  totalR?: number | null;
+  averageWin?: number;
+  averageLoss?: number;
   timestamp: string;
 }
 
@@ -602,6 +622,7 @@ export interface BacktestRunSummary {
 }
 
 export interface BacktestRunDetail extends BacktestRunSummary {
+  accountingVersion?: number;
   trades: BacktestTrade[];
   equityCurve: EquityPoint[];
   warnings: string[];

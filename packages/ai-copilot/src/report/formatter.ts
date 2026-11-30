@@ -6,7 +6,8 @@ const logger = pino();
 export class ReportFormatter {
   formatAnalysisReport(modelResponse: string, evidence: Evidence): string {
     try {
-      const ageMinutes = this.getAgeMinutes(evidence.quote.fetched_at);
+      const observedAt = evidence.quote.observed_at ?? evidence.quote.fetched_at;
+      const ageMinutes = this.getAgeMinutes(observedAt);
       const generatedAt = new Date().toISOString();
 
       return `${modelResponse}
@@ -15,10 +16,15 @@ export class ReportFormatter {
 
 ## Data Freshness & Context
 
-- **Quote Age:** ${ageMinutes} minutes (as of ${evidence.quote.fetched_at})
+- **Quote Age:** ${ageMinutes} minutes (observed at ${observedAt}; retrieved at ${evidence.quote.fetched_at})
+- **Quote Source:** ${evidence.quote.provider ?? 'Not recorded'} (${evidence.quote.quality ?? 'quality not recorded'})
 - **Latest Candle:** ${evidence.latest_candle_time}
 - **Candles Analyzed:** ${evidence.candle_count}
 - **Analysis Generated:** ${generatedAt}
+${evidence.snapshot ? `- **Candle Source:** ${evidence.snapshot.provider} (${evidence.snapshot.quality}); closed bars only
+- **Snapshot:** ${evidence.snapshot.id}
+- **Closed Through:** ${evidence.snapshot.as_of}
+${evidence.snapshot.limitations.map((note) => `- **Data limitation:** ${note}`).join('\n')}` : ''}
 
 ## Technical Setup
 
@@ -37,7 +43,10 @@ ${this.formatLevels(evidence.structure.support_levels)}
 
 ## Market Events
 
-${this.formatMacroEvents(evidence.macro_events)}
+${evidence.source_status?.calendar === 'unavailable'
+  ? 'Economic calendar unavailable. An empty list does not establish absence of event risk.'
+  : this.formatMacroEvents(evidence.macro_events)}
+${evidence.source_status?.news === 'unavailable' ? '\nNews feed unavailable; no news themes were inferred.' : ''}
 
 ## Important Limitations
 

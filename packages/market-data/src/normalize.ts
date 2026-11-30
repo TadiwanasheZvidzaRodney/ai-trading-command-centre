@@ -37,6 +37,7 @@ export interface RawCandle {
   low: number | null;
   close: number | null;
   volume: number | null;
+  complete?: boolean;
 }
 
 export interface CreateCandleSeriesInput {
@@ -214,7 +215,8 @@ export function createCandleSeries(input: CreateCandleSeriesInput): CandleSeries
         ? raw.volume
         : null;
     if (byTime.has(time)) duplicates += 1;
-    byTime.set(time, { time, open, high, low, close, volume });
+    byTime.set(time, { time, open, high, low, close, volume,
+      ...(raw.complete === undefined ? {} : { complete: raw.complete }) });
   }
 
   const candles = [...byTime.values()].sort((left, right) => left.time - right.time);
@@ -296,6 +298,8 @@ export function aggregateCandles(
       low: Math.min(...group.map((candle) => candle.low)),
       close: last.close,
       volume,
+      complete: group.length === targetMs / sourceMs &&
+        group.every((candle, index) => candle.time === time + index * sourceMs && candle.complete !== false),
     });
   }
 
@@ -314,6 +318,7 @@ export function refreshQuoteAge(
   return {
     ...quote,
     ageSeconds,
-    stale: ageSeconds > staleAfterSeconds,
+    stale: quote.stale || !Number.isFinite(observedMs) ||
+      observedMs > now.getTime() + 5000 || ageSeconds > staleAfterSeconds,
   };
 }

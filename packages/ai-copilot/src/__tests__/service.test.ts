@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   AIAnalysisService,
   GeminiProvider,
@@ -77,6 +77,53 @@ describe('AIAnalysisService', () => {
     service = new AIAnalysisService({
       geminiApiKey: 'mock-key',
     });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it('auto-selects the explicitly configured OpenAI-compatible provider', async () => {
+    const configured = new AIAnalysisService({
+      provider: 'openai-compatible',
+      openaiBaseUrl: 'https://gateway.example/v1',
+      openaiApiKey: 'key',
+      openaiModel: 'configured-model',
+    });
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(Response.json({ data: [{ id: 'configured-model' }] }))
+      .mockResolvedValueOnce(Response.json({
+        choices: [{ message: { content: 'Market evidence shows a trend. Conditions may change.' } }],
+      })));
+    const report = await configured.analyze(mockRequest, mockEvidence);
+    expect(report.model).toBe('openai-compatible');
+    expect(report.fallback).toBe(false);
+  });
+
+  it('falls back to deterministic evidence when the configured provider fails', async () => {
+    const configured = new AIAnalysisService({
+      provider: 'openai-compatible',
+      openaiBaseUrl: 'https://gateway.example/v1',
+      openaiApiKey: 'key',
+      openaiModel: 'configured-model',
+    });
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('connection refused')));
+    const report = await configured.analyze(mockRequest, mockEvidence);
+    expect(report.fallback).toBe(true);
+    expect(report.report).toContain('Facts Only');
+    expect(report.evidence).toEqual(mockEvidence);
+  });
+
+  it('rejects invalid evidence rather than hiding it behind a facts-only fallback', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const configured = new AIAnalysisService({ provider: 'disabled' });
+    await expect(configured.analyze(mockRequest, {
+      ...mockEvidence,
+      quote: { ...mockEvidence.quote, mid: Number.NaN },
+    })).rejects.toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('should initialize with gemini provider', () => {

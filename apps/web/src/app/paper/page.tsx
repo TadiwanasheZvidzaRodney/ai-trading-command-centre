@@ -74,7 +74,7 @@ export default function PaperPage() {
     }
   };
 
-  const accountBalance = account.data?.currentBalance ?? 10000;
+  const accountBalance = account.data?.equity ?? 10000;
   const isLoading = account.isLoading || orders.isLoading || positions.isLoading;
 
   return (

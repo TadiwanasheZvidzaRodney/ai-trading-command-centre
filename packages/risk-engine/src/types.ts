@@ -78,6 +78,8 @@ export interface OpenOrder {
   stopLoss: number;
   takeProfit: number;
   createdAt: string;
+  /** Existing contingent risk, in account currency. */
+  riskAmount?: number;
 }
 
 export interface RiskEngineConfig {

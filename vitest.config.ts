@@ -18,9 +18,15 @@ const alias = {
 
 export default defineConfig({
   resolve: { alias },
+  oxc: { jsx: { runtime: 'automatic' } },
   test: {
     environment: 'node',
-    include: ['packages/**/*.test.ts', 'apps/api/**/*.test.ts', 'scripts/**/*.test.ts'],
+    include: [
+      'packages/**/*.test.ts',
+      'apps/api/**/*.test.ts',
+      'apps/web/**/*.test.{ts,tsx}',
+      'scripts/**/*.test.ts',
+    ],
     exclude: ['**/node_modules/**', '**/dist/**', '**/.next/**'],
     testTimeout: 20_000,
     hookTimeout: 20_000,

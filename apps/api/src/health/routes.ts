@@ -117,25 +117,25 @@ export async function registerHealthRoutes(
       ...news.getProviderHealth(),
       ...calendar.getProviderHealth(),
       ...technicalAnalysisProviderHealth(),
-      ...aiProviderHealth(env),
     ];
 
-    // Add AI copilot provider health if service available
-    if (aiAnalysis) {
+    if (!aiAnalysis) {
+      providers.push(...aiProviderHealth(env));
+    } else {
       try {
         const healthCheck = await aiAnalysis.healthCheck();
         providers.push({
           providerId: 'ai-copilot',
           displayName: 'AI Copilot Analysis',
           category: 'ai',
-          status: healthCheck.status === 'ok' ? 'ok' : 'degraded',
+          status: healthCheck.status,
           configured: true,
           quality: 'reference',
-          lastSuccessAt: healthCheck.status === 'ok' ? nowIso() : null,
-          lastErrorAt: healthCheck.status === 'ok' ? null : nowIso(),
-          lastError: healthCheck.status === 'ok' ? null : 'Health check failed',
+          lastSuccessAt: healthCheck.lastSuccessAt ?? null,
+          lastErrorAt: healthCheck.lastErrorAt ?? null,
+          lastError: healthCheck.lastError ?? null,
           latencyMs: healthCheck.latencyMs,
-          message: `AI copilot service ${healthCheck.status === 'ok' ? 'operational' : 'degraded'}`,
+          message: healthCheck.message ?? 'AI copilot service available',
         });
       } catch (error) {
         providers.push({

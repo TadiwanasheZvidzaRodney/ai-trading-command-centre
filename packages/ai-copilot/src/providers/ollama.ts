@@ -5,16 +5,24 @@ export class OllamaProvider extends BaseAIProvider {
   name = 'ollama';
   private baseUrl: string;
   private model: string;
+  private readonly timeoutMs: number;
 
-  constructor(baseUrl: string = 'http://localhost:11434', model: string = 'mistral') {
+  constructor(
+    baseUrl: string = 'http://localhost:11434',
+    model: string = 'mistral',
+    timeoutMs = 60_000,
+  ) {
     super();
-    this.baseUrl = baseUrl;
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
     this.model = model;
+    this.timeoutMs = timeoutMs;
   }
 
   async available(): Promise<boolean> {
     try {
-      const response = await fetch(`${this.baseUrl}/api/tags`);
+      const response = await fetch(`${this.baseUrl}/api/tags`, {
+        signal: AbortSignal.timeout(Math.min(this.timeoutMs, 10_000)),
+      });
       if (!response.ok) return false;
 
       const data = (await response.json()) as {
@@ -40,9 +48,10 @@ export class OllamaProvider extends BaseAIProvider {
         body: JSON.stringify({
           model: this.model,
           prompt,
-          temperature,
+          options: { temperature },
           stream: false,
         }),
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
 
       if (!response.ok) {
@@ -67,7 +76,9 @@ export class OllamaProvider extends BaseAIProvider {
     const start = Date.now();
 
     try {
-      const response = await fetch(`${this.baseUrl}/api/tags`);
+      const response = await fetch(`${this.baseUrl}/api/tags`, {
+        signal: AbortSignal.timeout(Math.min(this.timeoutMs, 10_000)),
+      });
       const latency = Date.now() - start;
 
       if (!response.ok) {

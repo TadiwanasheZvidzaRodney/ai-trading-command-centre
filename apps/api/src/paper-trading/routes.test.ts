@@ -1,6 +1,19 @@
 import { createEnv } from '@atc/config';
 import type { CalendarService } from '@atc/economic-calendar';
 import type { MarketDataService } from '@atc/market-data';
+import {
+  ACCOUNTING_VERSION,
+  DEFAULT_RISK_CONFIG,
+  INSTRUMENTS,
+  INSTRUMENT_SYMBOLS,
+  entryFillPrice,
+  exitFillPrice,
+  unitsFromLots,
+  type BacktestConfig,
+} from '@atc/shared';
+import { runBacktest } from '@atc/backtesting';
+import { PaperTradingEngine } from '../../../../packages/paper-trading/src/engine/index.js';
+import { PaperTradingService } from './service.js';
 import type { Db } from 'mongodb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildServer } from '../server.js';
@@ -44,6 +57,8 @@ function applyUpdate(doc: Doc, update: Doc): void {
   for (const [key, value] of Object.entries(update)) {
     if (key === '$set') {
       Object.assign(doc, value as Doc);
+    } else if (key === '$setOnInsert') {
+      continue;
     } else if (key === '$unset') {
       for (const field of Object.keys(value as Doc)) delete doc[field];
     } else {
@@ -116,6 +131,7 @@ class FakeCollection {
       for (const [key, value] of Object.entries(filter)) {
         if (typeof value !== 'object') inserted[key] = value;
       }
+      Object.assign(inserted, (update.$setOnInsert as Doc | undefined) ?? {});
       applyUpdate(inserted, update);
       this.docs.push(inserted);
       return { acknowledged: true, matchedCount: 0, modifiedCount: 1 };
@@ -124,10 +140,7 @@ class FakeCollection {
     return { acknowledged: true, matchedCount: 1, modifiedCount: 1 };
   }
 
-  async findOneAndUpdate(
-    filter: Filter,
-    update: Doc,
-  ): Promise<Doc | null> {
+  async findOneAndUpdate(filter: Filter, update: Doc): Promise<Doc | null> {
     const doc = this.docs.find((candidate) => matches(candidate, filter));
     if (!doc) return null;
     applyUpdate(doc, update);
@@ -172,7 +185,10 @@ function createFakeDatabase(): FakeDatabase {
   };
 }
 
-function fakeMarketData(quote?: { bid: number; ask: number } | null): MarketDataService {
+function fakeMarketData(
+  quote?: { bid: number; ask: number } | null,
+  now: () => Date = () => new Date(),
+): MarketDataService {
   return {
     getQuotes: vi.fn(async (instruments: readonly string[]) => {
       if (quote === null) {
@@ -186,13 +202,23 @@ function fakeMarketData(quote?: { bid: number; ask: number } | null): MarketData
           ask: price.ask,
           mid: (price.bid + price.ask) / 2,
           spread: price.ask - price.bid,
-          observedAt: new Date().toISOString(),
+          observedAt: now().toISOString(),
+          fetchedAt: now().toISOString(),
+          provider: { id: 'fixture', displayName: 'Fixture', quality: 'reference' },
+          quality: 'reference',
+          proxy: false,
+          ageSeconds: 0,
+          stale: false,
         })),
         errors: [],
         fetchedAt: new Date().toISOString(),
       };
     }),
   } as unknown as MarketDataService;
+}
+
+function setQuote(marketData: MarketDataService, bid: number, ask: number): void {
+  vi.mocked(marketData.getQuotes).mockImplementation(fakeMarketData({ bid, ask }).getQuotes);
 }
 
 function fakeCalendar(): CalendarService {
@@ -209,10 +235,12 @@ interface Harness {
 
 const servers: Array<{ close: () => Promise<void> }> = [];
 
-async function makeServer(options: {
-  marketData?: MarketDataService;
-  env?: Record<string, string>;
-} = {}): Promise<Harness> {
+async function makeServer(
+  options: {
+    marketData?: MarketDataService;
+    env?: Record<string, string>;
+  } = {},
+): Promise<Harness> {
   const db = createFakeDatabase();
   const marketData = options.marketData ?? fakeMarketData();
   const app = await buildServer({
@@ -238,11 +266,273 @@ const EUR_ORDER = {
   side: 'buy',
   type: 'market',
   entryPrice: 1.05,
-  stopPrice: 1.04,
-  targetPrice: 1.065,
+  stopPrice: 1.04012,
+  targetPrice: 1.07,
+  quantity: 9_000,
 };
 
+describe('accounting parity across paper services and backtests', () => {
+  for (const instrument of INSTRUMENT_SYMBOLS) {
+    for (const side of ['buy', 'sell'] as const) {
+      it(`reconciles the same ${instrument} ${side} fills and cash flows in all three engines`, async () => {
+        const db = createFakeDatabase();
+        const spec = INSTRUMENTS[instrument];
+        const pip = spec.pipSize;
+        const mid = instrument === 'XAU/USD' ? 2000 : 1.1;
+        const direction = side === 'buy' ? 1 : -1;
+        const bid = mid - pip;
+        const ask = mid + pip;
+        const entry = entryFillPrice(side, bid, ask, 0.5, instrument);
+        const stop = entry - direction * 10 * pip;
+        const target = mid + direction * 30 * pip;
+        const exitMid = mid + direction * 10 * pip;
+        const exit = exitFillPrice(side, exitMid - pip, exitMid + pip, 0.5, instrument);
+        const start = Date.UTC(2026, 10, 20, 8);
+        const now = () => new Date(start + 3 * 3_600_000);
+        const costModel = { commissionPerLot: 7, slippagePips: 0.5 };
+        const prices = { bid, ask };
+        const service = new PaperTradingService({
+          db: db.db,
+          env: createEnv({
+            ...baseEnv,
+            PAPER_COMMISSION_PER_LOT: '7',
+            PAPER_SLIPPAGE_PIPS: '0.5',
+            PAPER_RISK_PER_TRADE_PCT: '10',
+            PAPER_MAX_OPEN_RISK_PCT: '20',
+            PAPER_MAX_DAILY_LOSS_PCT: '20',
+          }),
+          marketData: fakeMarketData(prices, now),
+          calendar: fakeCalendar(),
+          now,
+        });
+        const created = await service.createOrder({
+          idempotencyKey: `${instrument}-${side}`,
+          instrument,
+          side,
+          type: 'market',
+          entryPrice: mid,
+          stopPrice: stop,
+          targetPrice: target,
+          quantity: unitsFromLots(instrument, 1),
+        });
+        expect(created.position?.entryPrice).toBe(entry);
+        const open = await service.getAccountState();
+        expect(open.balance).toBe(9993);
+        expect(open.unrealizedPnL).toBe(-25);
+        expect(open.equity).toBe(9968);
+        prices.bid = exitMid - pip;
+        prices.ask = exitMid + pip;
+        const closed = await service.closePosition(String(created.position?.positionId), {
+          reason: 'manual',
+        });
+        expect(closed?.trade).toMatchObject({
+          grossPnL: 70,
+          realizedPnL: 56,
+          costs: 14,
+          rMultiple: 0.56,
+          entryCommission: 7,
+          exitCommission: 7,
+          accountingVersion: ACCOUNTING_VERSION,
+        });
+        const account = await service.getAccountState();
+        expect(account).toMatchObject({
+          balance: 10_056,
+          equity: 10_056,
+          realizedPnL: 56,
+          unrealizedPnL: 0,
+          openEntryCosts: 0,
+        });
+        const analytics = await service.analytics();
+        expect(analytics).toMatchObject({
+          totalRealizedPnL: 56,
+          accountBalance: 10_056,
+          equity: 10_056,
+          wins: 1,
+          losses: 0,
+          breakeven: 0,
+          legacyTrades: 0,
+        });
+
+        const engine = new PaperTradingEngine(
+          DEFAULT_RISK_CONFIG,
+          {
+            'EUR/USD': 0.0001,
+            'GBP/USD': 0.0001,
+            'XAU/USD': 0.1,
+          },
+          costModel,
+        );
+        const order = engine.submitOrder({
+          instrument,
+          side,
+          type: 'market',
+          quantityLots: 1,
+          stopLoss: stop,
+          takeProfit: target,
+          idempotencyKey: 'parity',
+        });
+        engine.executeOrder(order.id, bid, ask, now().toISOString());
+        expect(engine.getAccountSnapshot(now().toISOString())).toMatchObject({
+          balance: 9993,
+          equity: 9968,
+          totalPnL: -32,
+        });
+        const result = engine.closePosition({
+          positionId: engine.getOpenPositions()[0]!.id,
+          closePrice: exit,
+          reason: 'manual',
+          timestamp: now().toISOString(),
+        });
+        expect(result.closedTrade).toMatchObject({ grossPnL: 70, netPnL: 56, rMultiple: 0.56 });
+        expect(engine.getAccountSnapshot(now().toISOString())).toMatchObject({
+          balance: 10_056,
+          equity: 10_056,
+          totalPnL: 56,
+        });
+
+        const config: BacktestConfig = {
+          instrument,
+          timeframe: '1h',
+          from: new Date(start).toISOString(),
+          to: new Date(start + 4 * 3_600_000).toISOString(),
+          strategyId: 'parity',
+          initialEquity: 10_000,
+          riskPerTradePct: 1,
+          spreadPips: 2,
+          ...costModel,
+          maxHoldBars: 1,
+        };
+        const candles = Array.from({ length: 5 }, (_, index) => {
+          const price = index >= 3 ? exitMid : mid;
+          return {
+            time: start + index * 3_600_000,
+            open: price,
+            high: price,
+            low: price,
+            close: price,
+            volume: null,
+          };
+        });
+        const run = runBacktest({
+          config,
+          candles,
+          now,
+          strategy: {
+            id: 'parity',
+            name: 'Parity',
+            description: 'One deterministic signal',
+            warmupBars: 1,
+            evaluate: ({ index }) =>
+              index === 1 ? { side, referencePrice: mid, stop, target, reason: 'parity' } : null,
+          },
+        });
+        expect(run.trades).toHaveLength(1);
+        expect(run.trades[0]).toMatchObject({
+          entryPrice: entry,
+          exitPrice: exit,
+          quantityLots: 1,
+          grossPnL: 70,
+          pnl: 56,
+          costs: 14,
+          rMultiple: 0.56,
+          entryCommission: 7,
+          exitCommission: 7,
+        });
+        expect(run.equityCurve[2]?.equity).toBe(9968);
+        expect(run.equityCurve.at(-1)?.equity).toBe(10_056);
+        expect(run.metrics.netPnl).toBe(56);
+        expect(run.metrics.endingEquity).toBe(10_056);
+      });
+    }
+  }
+
+  it('books entry and exit fees on their actual UTC dates and freezes initial R', async () => {
+    const db = createFakeDatabase();
+    let time = new Date('2026-11-19T23:00:00.000Z');
+    const prices = { bid: 1.05, ask: 1.0501 };
+    const service = new PaperTradingService({
+      db: db.db,
+      env: createEnv({ ...baseEnv, PAPER_RISK_PER_TRADE_PCT: '2' }),
+      marketData: fakeMarketData(prices, () => time),
+      calendar: fakeCalendar(),
+      now: () => time,
+    });
+    const created = await service.createOrder({
+      ...EUR_ORDER,
+      instrument: 'EUR/USD',
+      side: 'buy',
+      type: 'market',
+    });
+    const positionId = String(created.position?.positionId);
+    expect((await service.getAccountState()).dailyPnL).toBe(-0.63);
+    time = new Date('2026-11-20T01:00:00.000Z');
+    expect((await service.getAccountState()).dailyPnL).toBe(0);
+    await db.collection('paper_positions').updateOne(
+      { positionId },
+      {
+        $set: { stopPrice: created.position?.entryPrice },
+      },
+    );
+    prices.bid = 1.06002;
+    prices.ask = 1.06012;
+    const result = await service.closePosition(positionId, { reason: 'manual' });
+    expect(result?.trade.rMultiple).toBeCloseTo(0.971);
+    const account = await service.getAccountState();
+    expect(account.realizedPnL).toBeCloseTo(87.66);
+    expect(account.dailyPnL).toBeCloseTo(88.29);
+    expect(account.balance).toBeCloseTo(10_087.66);
+  });
+
+  it('keeps legacy closed results unchanged and explicitly counts them', async () => {
+    const db = createFakeDatabase();
+    await db
+      .collection('paper_trades')
+      .insertOne({ realizedPnL: 15, closedAt: '2026-11-20T00:00:00Z' });
+    const service = new PaperTradingService({ db: db.db, env: createEnv(baseEnv) });
+    expect(await service.analytics()).toMatchObject({ totalRealizedPnL: 15, legacyTrades: 1 });
+    expect(db.collection('paper_trades').docs[0]?.realizedPnL).toBe(15);
+  });
+
+  it('fails closed when the economic event feed cannot establish blackout risk', async () => {
+    const db = createFakeDatabase();
+    const service = new PaperTradingService({
+      db: db.db,
+      env: createEnv({ ...baseEnv, PAPER_RISK_PER_TRADE_PCT: '2' }),
+      marketData: fakeMarketData(),
+      // No calendar dependency means event risk is unknown, not event-free.
+    });
+    await expect(
+      service.createOrder({
+        idempotencyKey: 'calendar-unknown-1',
+        instrument: 'EUR/USD',
+        side: 'buy',
+        type: 'market',
+        entryPrice: 1.05,
+        stopPrice: 1.04012,
+        targetPrice: 1.07,
+        quantity: 9_000,
+      }),
+    ).rejects.toMatchObject({ code: 'EVENT_DATA_UNAVAILABLE' });
+    expect(db.collection('paper_orders').docs).toHaveLength(0);
+  });
+});
+
 describe('paper trading routes', () => {
+  it('reports cash, marked equity and entry fees separately while a position is open', async () => {
+    const { app } = await makeServer();
+    await app.inject({ method: 'POST', url: '/api/v1/paper-orders', payload: EUR_ORDER });
+    const response = await app.inject({ method: 'GET', url: '/api/v1/paper/account' });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data).toMatchObject({
+      currentBalance: 9999.37,
+      equity: 9998.29,
+      openEntryCosts: 0.63,
+      realizedPnL: 0,
+      unrealizedPnL: -1.08,
+      totalPnL: -1.71,
+    });
+  });
+
   it('fills a market order immediately and records costs', async () => {
     const { app } = await makeServer();
     const response = await app.inject({
@@ -256,12 +546,12 @@ describe('paper trading routes', () => {
     expect(body.duplicate).toBe(false);
     expect(body.data.status).toBe('filled');
     expect(body.data.filledPrice).toBeCloseTo(1.05012, 5);
-    expect(body.data.commission).toBeCloseTo(0.7);
-    expect(body.data.slippage).toBeCloseTo(0.2);
+    expect(body.data.commission).toBeCloseTo(0.63);
+    expect(body.data.slippage).toBeCloseTo(0.18);
     expect(body.position).toMatchObject({
       instrument: 'EUR/USD',
       side: 'buy',
-      quantity: 10_000,
+      quantity: 9_000,
       status: 'open',
     });
     expect(body.position.id).toBe(body.position.positionId);
@@ -298,7 +588,7 @@ describe('paper trading routes', () => {
     });
 
     expect(response.statusCode).toBe(422);
-    expect(response.json().error.code).toBe('SPREAD_UNAVAILABLE');
+    expect(response.json().error.code).toBe('QUOTE_UNAVAILABLE');
   });
 
   it('enforces the kill switch server-side', async () => {
@@ -334,7 +624,7 @@ describe('paper trading routes', () => {
         entryPrice: 1.05,
         stopPrice: 1.04,
         targetPrice: 1.055,
-        quantity: 10_000,
+        quantity: 9_000,
       },
     });
 
@@ -342,37 +632,150 @@ describe('paper trading routes', () => {
     const body = response.json();
     expect(body.data.valid).toBe(false);
     expect(body.data.code).toBe('MIN_REWARD_RISK');
-    expect(body.data.checks.some((check: { id: string }) => check.id === 'MIN_REWARD_RISK')).toBe(true);
+    expect(body.data.checks.some((check: { id: string }) => check.id === 'MIN_REWARD_RISK')).toBe(
+      true,
+    );
   });
 
   it('keeps limit orders pending until they are filled explicitly', async () => {
-    const { app, db } = await makeServer();
+    const { app, db, marketData } = await makeServer();
     const created = await app.inject({
       method: 'POST',
       url: '/api/v1/paper-orders',
-      payload: { ...EUR_ORDER, type: 'limit', limitPrice: 1.049, idempotencyKey: 'limit-key-1' },
+      payload: { ...EUR_ORDER, type: 'limit', limitPrice: 1.0505, idempotencyKey: 'limit-key-1' },
     });
     expect(created.statusCode).toBe(201);
     expect(created.json().data.status).toBe('pending');
     expect(db.collection('paper_positions').docs).toHaveLength(0);
+    const exposure = await app.inject({ method: 'GET', url: '/api/v1/risk/exposure' });
+    expect(exposure.json().data.openPositions).toBe(0);
+    expect(exposure.json().data.openOrders).toBe(1);
+    expect(exposure.json().data.totalOpenRisk).toBeGreaterThan(0);
 
     const orderId = created.json().data.orderId;
+    setQuote(marketData, 1.049, 1.0491);
     const fill = await app.inject({
       method: 'POST',
       url: `/api/v1/paper-orders/${orderId}/fill`,
-      payload: { currentBid: 1.049, currentAsk: 1.0491 },
     });
-    expect(fill.statusCode).toBe(200);
+    expect(fill.statusCode).toBe(201);
     expect(fill.json().data.filled).toBe(true);
     expect(db.collection('paper_positions').docs).toHaveLength(1);
 
     const refill = await app.inject({
       method: 'POST',
       url: `/api/v1/paper-orders/${orderId}/fill`,
-      payload: { currentBid: 1.049, currentAsk: 1.0491 },
     });
-    expect(refill.statusCode).toBe(409);
-    expect(refill.json().error.code).toBe('ALREADY_FILLED');
+    expect(refill.statusCode).toBe(200);
+    expect(refill.json().data.duplicate).toBe(true);
+  });
+
+  it('rechecks the kill switch and current risk before filling a pending limit order', async () => {
+    const { app, marketData } = await makeServer();
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/paper-orders',
+      payload: {
+        ...EUR_ORDER,
+        type: 'limit',
+        limitPrice: 1.0505,
+        idempotencyKey: 'risk-fill-0001',
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const orderId = created.json().data.orderId;
+    await app.inject({
+      method: 'POST',
+      url: '/api/v1/risk/kill-switch',
+      payload: { enabled: true, reason: 'test halt' },
+    });
+    setQuote(marketData, 1.05, 1.0501);
+    const fill = await app.inject({ method: 'POST', url: `/api/v1/paper-orders/${orderId}/fill` });
+    expect(fill.statusCode).toBe(422);
+    expect(fill.json().error.code).toBe('KILL_SWITCH');
+    expect(created.json().data.status).toBe('pending');
+  });
+
+  it('revalidates modified order stops and sizes using persisted exposure', async () => {
+    const { app } = await makeServer();
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/paper-orders',
+      payload: {
+        ...EUR_ORDER,
+        type: 'limit',
+        limitPrice: 1.0505,
+        idempotencyKey: 'risk-edit-0001',
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const orderId = created.json().data.orderId;
+    const widenedRisk = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/paper-orders/${orderId}`,
+      payload: { stopPrice: 1.03 },
+    });
+    expect(widenedRisk.statusCode).toBe(422);
+    const saferStop = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/paper-orders/${orderId}`,
+      payload: { stopPrice: 1.045 },
+    });
+    expect(saferStop.statusCode).toBe(200);
+    expect(saferStop.json().data.riskDecision.approved).toBe(true);
+  });
+
+  it('uses persisted positions rather than client-supplied exposure in plan validation', async () => {
+    const { app } = await makeServer();
+    await app.inject({
+      method: 'POST',
+      url: '/api/v1/paper-orders',
+      payload: { ...EUR_ORDER, idempotencyKey: 'server-state-0001' },
+    });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/risk/validate-plan',
+      payload: {
+        instrument: 'EUR/USD',
+        side: 'buy',
+        entryPrice: 1.05,
+        stopPrice: 1.04,
+        targetPrice: 1.07,
+        quantity: 9_000,
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data.valid).toBe(false);
+    expect(response.json().data.violations.join(' ')).toContain('correlated');
+  });
+
+  it('rejects price manipulation fields on fill, close and trigger-evaluation endpoints', async () => {
+    const { app } = await makeServer();
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/paper-orders',
+      payload: EUR_ORDER,
+    });
+    const orderId = created.json().data.orderId;
+    const positionId = created.json().position.positionId;
+    const fill = await app.inject({
+      method: 'POST',
+      url: `/api/v1/paper-orders/${orderId}/fill`,
+      payload: { currentBid: 1.05, currentAsk: 1.05 },
+    });
+    const close = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/paper-positions/${positionId}/close`,
+      payload: { closePrice: 99 },
+    });
+    const evaluate = await app.inject({
+      method: 'POST',
+      url: '/api/v1/paper/evaluate',
+      payload: { quotes: [{ instrument: 'EUR/USD', bid: 99, ask: 99 }] },
+    });
+    expect(fill.statusCode).toBe(400);
+    expect(close.statusCode).toBe(400);
+    expect(evaluate.statusCode).toBe(400);
   });
 
   it('cancels a pending order and refuses to cancel it twice', async () => {
@@ -395,7 +798,8 @@ describe('paper trading routes', () => {
       method: 'DELETE',
       url: `/api/v1/paper-orders/${orderId}`,
     });
-    expect(again.statusCode).toBe(400);
+    expect(again.statusCode).toBe(200);
+    expect(again.json().data.cancelled).toBe(true);
   });
 
   it('refuses to modify an order that is no longer pending', async () => {
@@ -412,11 +816,11 @@ describe('paper trading routes', () => {
       url: `/api/v1/paper-orders/${orderId}`,
       payload: { stopPrice: 1.045 },
     });
-    expect(response.statusCode).toBe(400);
+    expect(response.statusCode).toBe(409);
   });
 
   it('closes a position, records a trade, and reconciles the account balance', async () => {
-    const { app } = await makeServer();
+    const { app, marketData } = await makeServer();
     const created = await app.inject({
       method: 'POST',
       url: '/api/v1/paper-orders',
@@ -424,18 +828,26 @@ describe('paper trading routes', () => {
     });
     const positionId = created.json().position.positionId;
 
+    setQuote(marketData, 1.06002, 1.06012);
     const closed = await app.inject({
       method: 'PATCH',
       url: `/api/v1/paper-positions/${positionId}/close`,
-      payload: { closePrice: 1.06, reason: 'manual' },
+      payload: { reason: 'manual' },
     });
     expect(closed.statusCode).toBe(200);
     const closedBody = closed.json().data;
     expect(closedBody.closed).toBe(true);
-    expect(closedBody.grossPnL).toBeCloseTo(98.8);
-    expect(closedBody.costs).toBeCloseTo(1.8);
-    expect(closedBody.realizedPnL).toBeCloseTo(97.0);
-    expect(closedBody.rMultiple).toBeCloseTo(0.96);
+    expect(closedBody.grossPnL).toBeCloseTo(88.92);
+    expect(closedBody.costs).toBeCloseTo(1.26);
+    expect(closedBody.realizedPnL).toBeCloseTo(87.66);
+    expect(closedBody.rMultiple).toBeCloseTo(0.971);
+    const retriedClose = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/paper-positions/${positionId}/close`,
+      payload: { reason: 'manual' },
+    });
+    expect(retriedClose.statusCode).toBe(200);
+    expect(retriedClose.json().data.tradeId).toBe(closedBody.tradeId);
 
     const trades = await app.inject({ method: 'GET', url: '/api/v1/paper-trades' });
     expect(trades.statusCode).toBe(200);
@@ -443,13 +855,13 @@ describe('paper trading routes', () => {
     expect(trades.json().data.trades[0].id).toBe(closedBody.tradeId);
 
     const account = await app.inject({ method: 'GET', url: '/api/v1/paper/account' });
-    expect(account.json().data.realizedPnL).toBeCloseTo(97.0);
-    expect(account.json().data.currentBalance).toBeCloseTo(10_097.0);
+    expect(account.json().data.realizedPnL).toBeCloseTo(87.66);
+    expect(account.json().data.currentBalance).toBeCloseTo(10_087.66);
     expect(account.json().data.openPositions).toBe(0);
   });
 
   it('closes a position when the stop is touched during evaluation', async () => {
-    const { app, db } = await makeServer();
+    const { app, db, marketData } = await makeServer();
     const created = await app.inject({
       method: 'POST',
       url: '/api/v1/paper-orders',
@@ -457,12 +869,10 @@ describe('paper trading routes', () => {
     });
     expect(created.statusCode).toBe(201);
 
+    setQuote(marketData, 1.0399, 1.0401);
     const evaluated = await app.inject({
       method: 'POST',
       url: '/api/v1/paper/evaluate',
-      payload: {
-        quotes: [{ instrument: 'EUR/USD', bid: 1.0399, ask: 1.0401 }],
-      },
     });
     expect(evaluated.statusCode).toBe(200);
     const body = evaluated.json().data;
@@ -485,7 +895,7 @@ describe('paper trading routes', () => {
     expect(response.statusCode).toBe(200);
     const position = response.json().data.positions[0];
     expect(position.currentPrice).toBeCloseTo(1.05);
-    expect(position.unrealizedPnL).toBeCloseTo(-1.2);
+    expect(position.unrealizedPnL).toBeCloseTo(-1.08);
   });
 
   it('exposes risk limits including costs and leverage', async () => {
@@ -547,7 +957,7 @@ describe('paper trading routes', () => {
       },
     });
     expect(ok.statusCode).toBe(200);
-    expect(ok.json().data.contracts).toBe(0.1);
+    expect(ok.json().data.contracts).toBe(0.09);
   });
 
   it('requires confirmation before resetting the paper account', async () => {
@@ -578,17 +988,18 @@ describe('paper trading routes', () => {
   });
 
   it('reports analytics that reconcile with recorded trades', async () => {
-    const { app } = await makeServer();
+    const { app, marketData } = await makeServer();
     const created = await app.inject({
       method: 'POST',
       url: '/api/v1/paper-orders',
       payload: { ...EUR_ORDER, idempotencyKey: 'analytics-key-1' },
     });
     const positionId = created.json().position.positionId;
+    setQuote(marketData, 1.06002, 1.06012);
     await app.inject({
       method: 'PATCH',
       url: `/api/v1/paper-positions/${positionId}/close`,
-      payload: { closePrice: 1.06, reason: 'manual' },
+      payload: { reason: 'manual' },
     });
 
     const response = await app.inject({ method: 'GET', url: '/api/v1/paper-analytics' });
@@ -597,7 +1008,7 @@ describe('paper trading routes', () => {
     expect(body.closedTrades).toBe(1);
     expect(body.totalTrades).toBe(1);
     expect(body.winRate).toBe(100);
-    expect(body.totalRealizedPnL).toBeCloseTo(97.0);
-    expect(body.accountBalance).toBeCloseTo(10_097.0);
+    expect(body.totalRealizedPnL).toBeCloseTo(87.66);
+    expect(body.accountBalance).toBeCloseTo(10_087.66);
   });
 });

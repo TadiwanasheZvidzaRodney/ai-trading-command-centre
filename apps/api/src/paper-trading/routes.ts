@@ -1,11 +1,12 @@
 import type { Env } from '@atc/config';
 import type { CalendarService } from '@atc/economic-calendar';
 import type { MarketDataService } from '@atc/market-data';
-import { INSTRUMENTS, type InstrumentSymbol } from '@atc/shared';
+import { INSTRUMENTS, roundDownToStep, type InstrumentSymbol } from '@atc/shared';
 import type { Db } from 'mongodb';
 import type { FastifyInstance } from 'fastify';
 import { ZodError } from 'zod';
 import { writeAudit } from '../audit/log.js';
+import { withPaperTransaction } from '../db/transactions.js';
 import { AppError, zodDetails } from '../errors.js';
 import {
   evaluatePositionsRequestSchema,
@@ -41,13 +42,9 @@ import {
   validatePlanRequestSchema,
   validatePlanResponseSchema,
 } from './types.js';
-import { correlationBetween, evaluateRisk } from './risk-gate.js';
+import { correlationBetween } from './risk-gate.js';
 import { round, unitsFromLots } from './pricing.js';
-import {
-  PaperRiskRejectedError,
-  PaperTradingService,
-  type PaperTradingLogger,
-} from './service.js';
+import { PaperRiskRejectedError, PaperTradingService, type PaperTradingLogger } from './service.js';
 
 interface PaperTradingRouteOptions {
   db: Db;
@@ -113,7 +110,7 @@ export async function registerPaperTradingRoutes(
 
       const riskAmount = (input.accountBalance * input.riskPct) / 100;
       const lots = riskAmount / (stopDistance * spec.contractSize);
-      const roundedLots = Number(lots.toFixed(2));
+      const roundedLots = roundDownToStep(lots, spec.lotStep);
       const quantity = unitsFromLots(input.instrument, roundedLots);
       const notional = input.entryPrice * quantity;
 
@@ -138,54 +135,15 @@ export async function registerPaperTradingRoutes(
     reply.header('cache-control', 'no-store');
     try {
       const input = validatePlanRequestSchema.parse(request.body);
-      const spec = INSTRUMENTS[input.instrument];
-      const account = await service.getAccountState();
-      const quantityLots = input.quantity / spec.contractSize;
-      const equity = input.accountBalance ?? account.equity;
-      const [quote, nextHighImpactMinutes, killSwitch] = await Promise.all([
-        service.getQuote(input.instrument),
-        service.nextHighImpactMinutes(input.instrument),
-        service.getKillSwitch(),
-      ]);
-
-      const risk = evaluateRisk({
+      // Caller-supplied account balance, daily loss, positions and orders are
+      // advisory only. Approval always uses the persisted server account state.
+      const risk = await service.validatePlan({
         instrument: input.instrument,
         side: input.side,
         entry: input.entryPrice,
         stop: input.stopPrice,
         target: input.targetPrice,
-        quantityLots,
-        equity,
-        dailyPnL: input.dailyLossUSD,
-        openPositions: input.currentPositions.map((position) => {
-          const positionSpec = INSTRUMENTS[position.instrument];
-          return {
-            instrument: position.instrument,
-            side: position.side,
-            quantityLots: position.quantity / positionSpec.contractSize,
-            entryPrice: position.entryPrice,
-            stopLoss: position.stopPrice ?? position.entryPrice,
-            riskAmount: Math.abs(
-              position.entryPrice - (position.stopPrice ?? position.entryPrice),
-            ) * position.quantity,
-          };
-        }),
-        openOrders: input.openOrders.map((order) => {
-          const orderSpec = INSTRUMENTS[order.instrument];
-          return {
-            instrument: order.instrument,
-            side: order.side,
-            quantityLots: order.quantity / orderSpec.contractSize,
-            entryPrice: order.entryPrice,
-            stopLoss: order.stopPrice ?? order.entryPrice,
-            targetPrice: order.targetPrice ?? order.entryPrice,
-            createdAt: order.createdAt ?? nowIso(),
-          };
-        }),
-        spreadPips: quote.spreadPips,
-        nextHighImpactMinutes,
-        killSwitch,
-        riskConfig: service.riskConfig,
+        quantity: input.quantity,
       });
 
       return {
@@ -282,9 +240,7 @@ export async function registerPaperTradingRoutes(
       let maxCorrelation = 0;
       const pairs: Array<{ instrument: InstrumentSymbol; correlation: number }> = [];
       for (const position of input.positions) {
-        const sameDirection = input.positions.filter(
-          (other) => other.side === position.side,
-        );
+        const sameDirection = input.positions.filter((other) => other.side === position.side);
         const correlation = Math.max(
           0,
           ...sameDirection.map((other) =>
@@ -316,17 +272,17 @@ export async function registerPaperTradingRoutes(
       service.getKillSwitch(),
     ]);
     const totalOpenRisk = round(
-      account.openPositions.reduce((sum, position) => sum + position.riskAmount, 0),
+      account.openPositions.reduce((sum, position) => sum + position.riskAmount, 0) +
+        account.openOrders.reduce((sum, order) => sum + order.riskAmount, 0),
     );
-    const maxOpenRisk = round(
-      (account.equity * service.riskConfig.maxOpenRiskPct) / 100,
-    );
+    const maxOpenRisk = round((account.equity * service.riskConfig.maxOpenRiskPct) / 100);
     return {
       status: 'ok',
       data: exposureResponseSchema.parse({
         totalOpenRisk,
         dailyLoss: account.dailyPnL,
         openPositions: account.openPositions.length,
+        openOrders: account.openOrders.length,
         dailyTrades: 0,
         maxOpenRisk,
         riskUtilisationPct: maxOpenRisk > 0 ? round((totalOpenRisk / maxOpenRisk) * 100) : 0,
@@ -380,7 +336,12 @@ export async function registerPaperTradingRoutes(
       if (query.status) filter.status = query.status;
       if (query.instrument) filter.instrument = query.instrument;
       const [orders, total] = await Promise.all([
-        db.collection('paper_orders').find(filter).sort({ createdAt: -1 }).limit(query.limit).toArray(),
+        db
+          .collection('paper_orders')
+          .find(filter)
+          .sort({ createdAt: -1 })
+          .limit(query.limit)
+          .toArray(),
         db.collection('paper_orders').countDocuments(filter),
       ]);
       return {
@@ -405,28 +366,10 @@ export async function registerPaperTradingRoutes(
         if (Object.keys(input).length === 0) {
           throw new AppError(400, 'VALIDATION_ERROR', 'No fields to update');
         }
-        const order = await db.collection('paper_orders').findOne({ orderId: request.params.id });
-        if (!order) throw new AppError(404, 'NOT_FOUND', 'Order not found');
-        if (order.status !== 'pending') {
-          throw new AppError(400, 'VALIDATION_ERROR', `Cannot modify ${order.status} order`);
-        }
-        const patch: Record<string, unknown> = {};
-        if (input.stopPrice !== undefined) patch.stopPrice = input.stopPrice;
-        if (input.targetPrice !== undefined) patch.targetPrice = input.targetPrice;
-        if (input.quantity !== undefined) patch.quantity = input.quantity;
-        if (input.notes !== undefined) patch.notes = input.notes;
-        const updated = await db
-          .collection('paper_orders')
-          .findOneAndUpdate(
-            { orderId: request.params.id, status: 'pending' },
-            { $set: patch },
-            { returnDocument: 'after' },
-          );
-        const doc = unwrap(updated);
-        if (!doc) throw new AppError(409, 'CONFLICT', 'Order changed while updating');
+        const { order } = await service.modifyPendingOrder(request.params.id, input);
         return {
           status: 'ok',
-          data: paperOrderSchema.parse(doc),
+          data: paperOrderSchema.parse(order),
           timestamp: nowIso(),
         };
       } catch (error) {
@@ -435,59 +378,36 @@ export async function registerPaperTradingRoutes(
     },
   );
 
-  app.delete<{ Params: { id: string } }>(
-    '/api/v1/paper-orders/:id',
-    async (request, reply) => {
-      reply.header('cache-control', 'no-store');
-      try {
-        const order = await db.collection('paper_orders').findOne({ orderId: request.params.id });
-        if (!order) throw new AppError(404, 'NOT_FOUND', 'Order not found');
-        if (order.status !== 'pending') {
-          throw new AppError(400, 'VALIDATION_ERROR', `Cannot cancel ${order.status} order`);
-        }
-        const result = await db
-          .collection('paper_orders')
-          .findOneAndUpdate(
-            { orderId: request.params.id, status: 'pending' },
-            { $set: { status: 'cancelled', closedAt: nowIso() } },
-            { returnDocument: 'after' },
-          );
-        if (!unwrap(result)) throw new AppError(409, 'CONFLICT', 'Order changed while cancelling');
-        return {
-          status: 'ok',
-          data: cancelPaperOrderResponseSchema.parse({
-            cancelled: true,
-            orderId: request.params.id,
-          }),
-          timestamp: nowIso(),
-        };
-      } catch (error) {
-        handleError(error);
-      }
-    },
-  );
+  app.delete<{ Params: { id: string } }>('/api/v1/paper-orders/:id', async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    try {
+      await service.cancelPendingOrder(request.params.id);
+      return {
+        status: 'ok',
+        data: cancelPaperOrderResponseSchema.parse({
+          cancelled: true,
+          orderId: request.params.id,
+        }),
+        timestamp: nowIso(),
+      };
+    } catch (error) {
+      handleError(error);
+    }
+  });
 
   app.post<{ Params: { id: string }; Body: unknown }>(
     '/api/v1/paper-orders/:id/fill',
     async (request, reply) => {
       reply.header('cache-control', 'no-store');
       try {
-        const input = fillPaperOrderRequestSchema.parse(request.body);
-        if (input.currentAsk < input.currentBid) {
-          throw new AppError(400, 'VALIDATION_ERROR', 'Ask cannot be below bid');
-        }
-        const result = await service.fillOrder(
-          request.params.id,
-          input.currentBid,
-          input.currentAsk,
-        );
-        if (result.duplicate) {
-          throw new AppError(409, 'ALREADY_FILLED', 'Order is not pending');
-        }
+        fillPaperOrderRequestSchema.parse(request.body ?? {});
+        const result = await service.fillOrder(request.params.id);
+        reply.code(result.duplicate ? 200 : 201);
         return {
           status: 'ok',
           data: fillPaperOrderResponseSchema.parse({
             filled: true,
+            duplicate: result.duplicate,
             fillPrice: Number(result.order.filledPrice),
             cost: round(Number(result.order.filledPrice) * Number(result.order.quantity)),
             commission: Number(result.order.commission ?? 0),
@@ -513,10 +433,7 @@ export async function registerPaperTradingRoutes(
   app.get('/api/v1/paper-positions', async (_request, reply) => {
     reply.header('cache-control', 'no-store');
     await service.markToMarket();
-    const positions = await db
-      .collection('paper_positions')
-      .find({ status: 'open' })
-      .toArray();
+    const positions = await db.collection('paper_positions').find({ status: 'open' }).toArray();
     return {
       status: 'ok',
       data: listPaperPositionsResponseSchema.parse({
@@ -532,9 +449,8 @@ export async function registerPaperTradingRoutes(
     async (request, reply) => {
       reply.header('cache-control', 'no-store');
       try {
-        const input = closePaperPositionRequestSchema.parse(request.body);
+        const input = closePaperPositionRequestSchema.parse(request.body ?? {});
         const result = await service.closePosition(request.params.id, {
-          closePrice: input.closePrice,
           reason: input.reason,
         });
         if (!result) throw new AppError(404, 'NOT_FOUND', 'Position not found');
@@ -560,7 +476,11 @@ export async function registerPaperTradingRoutes(
         }
         if (error instanceof Error && error.message === 'QUOTE_UNAVAILABLE') {
           handleError(
-            new AppError(503, 'QUOTE_UNAVAILABLE', 'A live quote is required to close this position'),
+            new AppError(
+              503,
+              'QUOTE_UNAVAILABLE',
+              'A live quote is required to close this position',
+            ),
           );
         }
         handleError(error);
@@ -571,24 +491,8 @@ export async function registerPaperTradingRoutes(
   app.post<{ Body: unknown }>('/api/v1/paper/evaluate', async (request, reply) => {
     reply.header('cache-control', 'no-store');
     try {
-      const input = evaluatePositionsRequestSchema.parse(request.body ?? {});
-      const quotes = new Map<InstrumentSymbol, {
-        instrument: InstrumentSymbol;
-        bid: number | null;
-        ask: number | null;
-        spreadPips: number | null;
-        quotedAt: string | null;
-      }>();
-      for (const quote of input.quotes) {
-        quotes.set(quote.instrument, {
-          instrument: quote.instrument,
-          bid: quote.bid,
-          ask: quote.ask,
-          spreadPips: null,
-          quotedAt: nowIso(),
-        });
-      }
-      const result = await service.evaluateTriggers(quotes.size > 0 ? quotes : undefined);
+      evaluatePositionsRequestSchema.parse(request.body ?? {});
+      const result = await service.evaluateTriggers();
       return {
         status: 'ok',
         data: evaluatePositionsResponseSchema.parse(result),
@@ -674,19 +578,20 @@ export async function registerPaperTradingRoutes(
     reply.header('cache-control', 'no-store');
     await service.markToMarket();
     const account = await service.getAccountState();
-    const openOrders = await db
-      .collection('paper_orders')
-      .countDocuments({ status: 'pending' });
+    const openOrders = await db.collection('paper_orders').countDocuments({ status: 'pending' });
     return {
       status: 'ok',
       data: accountSnapshotResponseSchema.parse({
         startingBalance: account.startingBalance,
-        currentBalance: account.equity,
+        currentBalance: account.balance,
+        equity: account.equity,
+        openEntryCosts: account.openEntryCosts,
+        valuationStale: account.valuationStale,
         realizedPnL: account.realizedPnL,
         unrealizedPnL: account.unrealizedPnL,
-        totalPnL: round(account.realizedPnL + account.unrealizedPnL),
+        totalPnL: round(account.equity - account.startingBalance),
         accountPnLPct: round(
-          ((account.realizedPnL + account.unrealizedPnL) / account.startingBalance) * 100,
+          ((account.equity - account.startingBalance) / account.startingBalance) * 100,
         ),
         openPositions: account.openPositions.length,
         openOrders,
@@ -703,11 +608,13 @@ export async function registerPaperTradingRoutes(
       if (!input.confirm) {
         throw new AppError(400, 'VALIDATION_ERROR', 'Confirmation required to reset account');
       }
-      await Promise.all([
-        db.collection('paper_orders').deleteMany({}),
-        db.collection('paper_positions').deleteMany({}),
-        db.collection('paper_trades').deleteMany({}),
-      ]);
+      await withPaperTransaction(db, async (session) => {
+        await Promise.all([
+          db.collection('paper_orders').deleteMany({}, { session }),
+          db.collection('paper_positions').deleteMany({}, { session }),
+          db.collection('paper_trades').deleteMany({}, { session }),
+        ]);
+      });
       await writeAudit(db, {
         action: 'paper.account.reset',
         actor: request.auth?.user.username ?? 'unknown',

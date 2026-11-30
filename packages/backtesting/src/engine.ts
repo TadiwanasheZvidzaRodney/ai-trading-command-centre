@@ -1,5 +1,13 @@
 import {
   INSTRUMENTS,
+  ACCOUNTING_VERSION,
+  calculateClosedPnl,
+  calculateFillCosts,
+  calculateUnrealizedPnl,
+  entryFillPrice,
+  exitFillPrice,
+  unitsFromLots,
+  round,
   type BacktestConfig,
   type BacktestTrade,
   type Candle,
@@ -20,15 +28,7 @@ import type {
 const MIN_OUT_OF_SAMPLE_TRADES = 10;
 const WARMUP_BUFFER = 2;
 
-function round(value: number, decimals = 2): number {
-  if (!Number.isFinite(value)) return 0;
-  return Number(value.toFixed(decimals));
-}
-
-function normalizeCandles(
-  candles: readonly Candle[],
-  config: BacktestConfig,
-): Candle[] {
+function normalizeCandles(candles: readonly Candle[], config: BacktestConfig): Candle[] {
   const from = Date.parse(config.from);
   const to = Date.parse(config.to);
   const seen = new Set<number>();
@@ -57,6 +57,7 @@ function hashInputs(
   strategyId: string,
 ): string {
   const payload = {
+    accountingVersion: ACCOUNTING_VERSION,
     strategyId,
     config: {
       instrument: config.instrument,
@@ -86,14 +87,12 @@ interface OpenPosition {
   entryTime: number;
   entryIndex: number;
   entryPrice: number;
-  entryRaw: number;
   stop: number;
   target: number;
   lots: number;
   units: number;
   riskAmount: number;
   commissionEntry: number;
-  entryCosts: number;
 }
 
 interface ExitResult {
@@ -165,6 +164,7 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
     ]);
     return {
       id,
+      accountingVersion: ACCOUNTING_VERSION,
       inputHash,
       createdAt: now().toISOString(),
       config,
@@ -203,8 +203,14 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
   }
 
   const spec = INSTRUMENTS[config.instrument];
-  const ema9 = emaSeries(candles.map((candle) => candle.close), 9);
-  const ema21 = emaSeries(candles.map((candle) => candle.close), 21);
+  const ema9 = emaSeries(
+    candles.map((candle) => candle.close),
+    9,
+  );
+  const ema21 = emaSeries(
+    candles.map((candle) => candle.close),
+    21,
+  );
   const rsi14 = rsiSeries(candles, 14);
   const atr14 = atrSeries(candles, 14);
 
@@ -221,8 +227,11 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
     lowestLow20: rollingLowest(candles, index, 20),
   });
 
-  const priceCosts =
-    (config.spreadPips * spec.pipSize) / 2 + config.slippagePips * spec.pipSize;
+  const halfSpread = (config.spreadPips * spec.pipSize) / 2;
+  const costModel = {
+    commissionPerLot: config.commissionPerLot,
+    slippagePips: config.slippagePips,
+  };
   const equityCurve: Array<{ time: number; equity: number }> = [];
   const trades: BacktestTrade[] = [];
   let balance = config.initialEquity;
@@ -231,6 +240,53 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
   let skippedForSize = 0;
   let skippedForGap = 0;
 
+  const settle = (
+    open: OpenPosition,
+    rawPrice: number,
+    time: number,
+    reason: ExitResult['reason'],
+  ): void => {
+    const exitPrice = exitFillPrice(
+      open.side,
+      rawPrice - halfSpread,
+      rawPrice + halfSpread,
+      config.slippagePips,
+      config.instrument,
+    );
+    const exitCosts = calculateFillCosts(config.instrument, open.units, costModel);
+    const pnl = calculateClosedPnl({
+      instrument: config.instrument,
+      side: open.side,
+      entryPrice: open.entryPrice,
+      exitPrice,
+      stopPrice: open.stop,
+      quantityUnits: open.units,
+      entryCosts: open.commissionEntry,
+      exitCosts: exitCosts.commission,
+      initialRiskAmount: open.riskAmount,
+    });
+    trades.push({
+      id: `bt-trade-${trades.length + 1}`,
+      side: open.side,
+      entryTime: open.entryTime,
+      exitTime: time,
+      entryPrice: open.entryPrice,
+      exitPrice,
+      quantityLots: open.lots,
+      pnl: pnl.netPnL,
+      grossPnL: pnl.grossPnL,
+      entryCommission: open.commissionEntry,
+      exitCommission: exitCosts.commission,
+      slippage: round(exitCosts.slippage * 2),
+      accountingVersion: ACCOUNTING_VERSION,
+      rMultiple: pnl.rMultiple,
+      exitReason: reason,
+      costs: pnl.costs,
+    });
+    // Entry commission was already debited on entry, not again at close.
+    balance = round(balance + pnl.grossPnL - exitCosts.commission);
+  };
+
   for (let index = 0; index < candles.length; index += 1) {
     const bar = candles[index]!;
 
@@ -238,8 +294,13 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
       const signal = pending;
       pending = null;
       const rawEntry = bar.open;
-      const direction = signal.side === 'buy' ? 1 : -1;
-      const entryPrice = rawEntry + direction * priceCosts;
+      const entryPrice = entryFillPrice(
+        signal.side,
+        rawEntry - halfSpread,
+        rawEntry + halfSpread,
+        config.slippagePips,
+        config.instrument,
+      );
       const stopDistance = Math.abs(entryPrice - signal.stop);
       const validPrices =
         signal.side === 'buy'
@@ -257,22 +318,25 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
           skippedForSize += 1;
         } else {
           const cappedLots = Math.min(lots, spec.maxLot);
-          const units = cappedLots * spec.contractSize;
-          const commissionEntry = cappedLots * config.commissionPerLot;
+          const units = unitsFromLots(config.instrument, cappedLots);
+          const commissionEntry = calculateFillCosts(
+            config.instrument,
+            units,
+            costModel,
+          ).commission;
           position = {
             side: signal.side,
             entryTime: bar.time,
             entryIndex: index,
             entryPrice,
-            entryRaw: rawEntry,
             stop: signal.stop,
             target: signal.target,
             lots: cappedLots,
             units,
             riskAmount: round(stopDistance * units),
             commissionEntry,
-            entryCosts: commissionEntry + Math.abs(entryPrice - rawEntry) * units,
           };
+          balance = round(balance - commissionEntry);
         }
       }
     }
@@ -281,31 +345,7 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
       const barsHeld = index - position.entryIndex;
       const exit = detectExit(position, bar, barsHeld, config.maxHoldBars);
       if (exit) {
-        const direction = position.side === 'buy' ? 1 : -1;
-        const exitPrice = exit.rawPrice - direction * priceCosts;
-        const commissionExit = position.lots * config.commissionPerLot;
-        const grossPnl = (exitPrice - position.entryPrice) * direction * position.units;
-        const pnl = round(grossPnl - commissionExit);
-        const exitCosts = commissionExit + Math.abs(exitPrice - exit.rawPrice) * position.units;
-        const costs = round(position.entryCosts + exitCosts);
-        const rMultiple =
-          position.riskAmount > 0 ? round(pnl / position.riskAmount, 4) : 0;
-
-        trades.push({
-          id: `bt-trade-${trades.length + 1}`,
-          side: position.side,
-          entryTime: position.entryTime,
-          exitTime: bar.time,
-          entryPrice: round(position.entryPrice, spec.pricePrecision),
-          exitPrice: round(exitPrice, spec.pricePrecision),
-          quantityLots: position.lots,
-          pnl,
-          rMultiple,
-          exitReason: exit.reason,
-          costs,
-        });
-
-        balance = round(balance + pnl);
+        settle(position, exit.rawPrice, bar.time, exit.reason);
         position = null;
         equityCurve.push({ time: bar.time, equity: balance });
         continue;
@@ -319,8 +359,14 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
 
     let equity = balance;
     if (position) {
-      const direction = position.side === 'buy' ? 1 : -1;
-      equity = round(balance + (bar.close - position.entryPrice) * direction * position.units);
+      const mark = bar.close + (position.side === 'buy' ? -halfSpread : halfSpread);
+      const unrealized = calculateUnrealizedPnl(
+        position.side,
+        position.entryPrice,
+        mark,
+        position.units,
+      );
+      equity = round(balance + unrealized.pnl);
     }
     equityCurve.push({ time: bar.time, equity });
   }
@@ -328,27 +374,7 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
   // Close any position still open at the end of the data.
   if (position) {
     const bar = candles[candles.length - 1]!;
-    const direction = position.side === 'buy' ? 1 : -1;
-    const rawPrice = bar.close;
-    const exitPrice = rawPrice - direction * priceCosts;
-    const commissionExit = position.lots * config.commissionPerLot;
-    const grossPnl = (exitPrice - position.entryPrice) * direction * position.units;
-    const pnl = round(grossPnl - commissionExit);
-    const exitCosts = commissionExit + Math.abs(exitPrice - rawPrice) * position.units;
-    trades.push({
-      id: `bt-trade-${trades.length + 1}`,
-      side: position.side,
-      entryTime: position.entryTime,
-      exitTime: bar.time,
-      entryPrice: round(position.entryPrice, spec.pricePrecision),
-      exitPrice: round(exitPrice, spec.pricePrecision),
-      quantityLots: position.lots,
-      pnl,
-      rMultiple: position.riskAmount > 0 ? round(pnl / position.riskAmount, 4) : 0,
-      exitReason: 'time',
-      costs: round(position.entryCosts + exitCosts),
-    });
-    balance = round(balance + pnl);
+    settle(position, bar.close, bar.time, 'time');
     position = null;
     const lastPoint = equityCurve[equityCurve.length - 1];
     if (lastPoint) lastPoint.equity = balance;
@@ -385,6 +411,7 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
 
   return {
     id,
+    accountingVersion: ACCOUNTING_VERSION,
     inputHash,
     createdAt: now().toISOString(),
     config,
@@ -441,7 +468,5 @@ function buildSplitMetrics(
 
 function classifyVerdict(outOfSample: BacktestSplitMetrics['outOfSample']): BacktestVerdict {
   if (outOfSample.trades < MIN_OUT_OF_SAMPLE_TRADES) return 'insufficient-evidence';
-  return outOfSample.netPnl > 0
-    ? 'out-of-sample-profitable'
-    : 'out-of-sample-not-profitable';
+  return outOfSample.netPnl > 0 ? 'out-of-sample-profitable' : 'out-of-sample-not-profitable';
 }

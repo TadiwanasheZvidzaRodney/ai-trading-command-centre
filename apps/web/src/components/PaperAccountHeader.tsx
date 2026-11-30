@@ -35,6 +35,11 @@ export function PaperAccountHeader({ account, isLoading }: PaperAccountHeaderPro
         <span className="badge">Paper Trading</span>
       </div>
       <div className="card-body">
+        {account.valuationStale && (
+          <div className="banner warning">
+            Some position marks are stale or unavailable. Equity is indicative; new exposure is blocked until quotes recover.
+          </div>
+        )}
         <div className="grid grid-4 gap-3">
           <div className="stat">
             <div className="stat-label">Starting Balance</div>
@@ -44,16 +49,19 @@ export function PaperAccountHeader({ account, isLoading }: PaperAccountHeaderPro
           </div>
 
           <div className="stat">
-            <div className="stat-label">Current Balance</div>
+            <div className="stat-label">Cash Balance</div>
             <div className="stat-value">
               ${account.currentBalance.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+            </div>
+            <div className="stat-hint">
+              Equity: ${account.equity.toLocaleString('en-US', { maximumFractionDigits: 2 })}
             </div>
           </div>
 
           <div className="stat">
             <div className="stat-label">Realized P&L</div>
             <div className={`stat-value ${realizedPnLClass}`}>
-              {account.realizedPnL >= 0 ? '+' : ''}
+              {account.realizedPnL >= 0 ? '+' : '-'}
               ${Math.abs(account.realizedPnL).toLocaleString('en-US', { maximumFractionDigits: 2 })}
             </div>
             <div className="stat-hint">{account.realizedPnL >= 0 ? '+' : ''}{((account.realizedPnL / account.startingBalance) * 100).toFixed(2)}%</div>
@@ -62,7 +70,7 @@ export function PaperAccountHeader({ account, isLoading }: PaperAccountHeaderPro
           <div className="stat">
             <div className="stat-label">Unrealized P&L</div>
             <div className={`stat-value ${unrealizedPnLClass}`}>
-              {account.unrealizedPnL >= 0 ? '+' : ''}
+              {account.unrealizedPnL >= 0 ? '+' : '-'}
               ${Math.abs(account.unrealizedPnL).toLocaleString('en-US', { maximumFractionDigits: 2 })}
             </div>
             <div className="stat-hint">{account.unrealizedPnL >= 0 ? '+' : ''}{((account.unrealizedPnL / account.startingBalance) * 100).toFixed(2)}%</div>
@@ -71,10 +79,13 @@ export function PaperAccountHeader({ account, isLoading }: PaperAccountHeaderPro
           <div className="stat" style={{ gridColumn: 'span 2' }}>
             <div className="stat-label">Total P&L</div>
             <div className={`stat-value ${pnlClass}`} style={{ fontSize: '24px' }}>
-              {account.totalPnL >= 0 ? '+' : ''}
+              {account.totalPnL >= 0 ? '+' : '-'}
               ${Math.abs(account.totalPnL).toLocaleString('en-US', { maximumFractionDigits: 2 })}
             </div>
             <div className="stat-hint">{account.accountPnLPct >= 0 ? '+' : ''}{account.accountPnLPct.toFixed(2)}% of starting balance</div>
+            <div className="stat-hint">
+              Includes ${account.openEntryCosts.toLocaleString('en-US', { maximumFractionDigits: 2 })} in entry fees on open positions
+            </div>
           </div>
         </div>
       </div>

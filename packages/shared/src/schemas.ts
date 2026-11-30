@@ -49,6 +49,7 @@ export const candleSchema = z.object({
   low: positiveNumberSchema,
   close: positiveNumberSchema,
   volume: nonNegativeNumberSchema.nullable(),
+  complete: z.boolean().optional(),
 });
 
 export const candleSeriesSchema = z.object({

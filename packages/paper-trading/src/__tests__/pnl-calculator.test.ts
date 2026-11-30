@@ -72,12 +72,12 @@ describe('PnLCalculator', () => {
       expect(result.grossPnL).toBeGreaterThan(0);
     });
 
-    it('should deduct commission and slippage from net P&L', () => {
+    it('should deduct commission but not charge embedded slippage again', () => {
       const gross = calculator.calculateClosedTradePnL('buy', 1.0500, 1.0600, 1);
       const withCosts = calculator.calculateClosedTradePnL('buy', 1.0500, 1.0600, 1, 10, 5);
 
       expect(withCosts.netPnL).toBeLessThan(gross.netPnL);
-      expect(gross.netPnL - withCosts.netPnL).toBe(15); // 10 + 5
+      expect(gross.netPnL - withCosts.netPnL).toBe(10);
     });
 
     it('should calculate correct P&L percentage', () => {

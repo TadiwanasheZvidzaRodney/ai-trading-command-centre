@@ -73,6 +73,8 @@ export interface Candle {
   low: number;
   close: number;
   volume: number | null;
+  /** Explicit provider/aggregation completion flag, when available. */
+  complete?: boolean;
 }
 
 export interface CandleGap {
@@ -97,6 +99,20 @@ export interface CandleSeries {
   duplicatesRemoved: number;
   gaps: CandleGap[];
   notes: string[];
+}
+
+export interface CandleSnapshot {
+  id: string;
+  inputHash: string;
+  policyVersion: number;
+  capturedAt: string;
+  requestedLookback: number;
+  series: CandleSeries;
+  asOf: string;
+  stale: boolean;
+  decisionReady: boolean;
+  excludedCandles: number;
+  limitations: string[];
 }
 
 /** Deterministic summary derived only from the supplied candle series. */
@@ -446,9 +462,14 @@ export interface BacktestTrade {
   exitPrice: number;
   quantityLots: number;
   pnl: number;
-  rMultiple: number;
+  rMultiple: number | null;
   exitReason: 'stop' | 'target' | 'time';
   costs: number;
+  grossPnL?: number;
+  entryCommission?: number;
+  exitCommission?: number;
+  slippage?: number;
+  accountingVersion?: number;
 }
 
 export interface EquityPoint {
@@ -457,6 +478,7 @@ export interface EquityPoint {
 }
 
 export interface BacktestResult {
+  accountingVersion?: number;
   config: BacktestConfig;
   inputHash: string;
   createdAt: string;

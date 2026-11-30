@@ -32,6 +32,29 @@ describe('PaperTradingEngine', () => {
     engine = new PaperTradingEngine(mockRiskConfig, pipSizes);
   });
 
+  it('keeps cash, realized P&L and remaining open fees reconciled after a partial portfolio close', () => {
+    const time = '2026-11-20T12:00:00.000Z';
+    for (const id of ['first', 'second']) {
+      const order = engine.submitOrder({
+        instrument: 'EUR/USD', side: 'buy', type: 'market', quantityLots: 1,
+        stopLoss: 1.04, takeProfit: 1.07, idempotencyKey: id,
+      });
+      engine.executeOrder(order.id, 1.05, 1.0501, time);
+    }
+    expect(engine.getAccountSnapshot(time)).toMatchObject({
+      balance: 9990, equity: 9960, dailyPnL: -10,
+    });
+    const position = engine.getOpenPositions()[0]!;
+    const closed = engine.closePosition({
+      positionId: position.id, closePrice: 1.05115, timestamp: time, reason: 'manual',
+    });
+    expect(closed.closedTrade).toMatchObject({ grossPnL: 100, netPnL: 90, commission: 10 });
+    expect(engine.getAccountSnapshot(time)).toMatchObject({
+      balance: 10_085, equity: 10_070, totalPnL: 70, dailyPnL: 85,
+    });
+    expect(engine.getOrder(position.orderId)?.pnl).toBe(90);
+  });
+
   describe('Initialization', () => {
     it('should initialize with starting balance', () => {
       const snapshot = engine.getAccountSnapshot(new Date().toISOString());
@@ -239,7 +262,7 @@ describe('PaperTradingEngine', () => {
       const positions = engine.getOpenPositions();
       expect(positions.length).toBe(1);
       expect(positions[0]!.side).toBe('buy');
-      expect(positions[0]!.entryPrice).toBe(1.0501);
+      expect(positions[0]!.entryPrice).toBe(1.05015);
     });
 
     it('should update position prices', () => {

@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import Decimal from 'decimal.js';
-import type { InstrumentSymbol, OrderSide } from '@atc/shared';
+import {
+  ACCOUNTING_VERSION,
+  calculateClosedPnl,
+  unitsFromLots,
+  round,
+  type InstrumentSymbol,
+} from '@atc/shared';
 import type { PaperPosition, PaperOrder, ClosedTrade, ClosureResult } from '../types.js';
 import { PnLCalculator } from './pnl-calculator.js';
 
@@ -39,6 +44,14 @@ export class PositionTracker {
       unrealizedPnLPct: 0,
       openedAt: order.filledAt || new Date().toISOString(),
       riskDecision: order.riskDecision || null,
+      entryCommission: order.commission,
+      initialRiskAmount: round(
+        Math.abs(order.filledPrice - order.stopLoss) *
+          unitsFromLots(order.instrument, order.quantityLots),
+      ),
+      initialStopPrice: order.stopLoss,
+      slippage: order.slippage,
+      spreadAtEntry: order.spreadAtEntry,
     };
 
     this.positions.set(id, position);
@@ -58,7 +71,7 @@ export class PositionTracker {
       position.side,
       position.entryPrice,
       currentPrice,
-      position.quantityLots,
+      unitsFromLots(position.instrument, position.quantityLots),
     );
 
     const unrealizedPnLPct = this.pnlCalculator.calculateUnrealizedPnLPct(
@@ -95,24 +108,17 @@ export class PositionTracker {
       };
     }
 
-    const pnlResult = this.pnlCalculator.calculateClosedTradePnL(
-      position.side,
-      position.entryPrice,
+    const pnlResult = calculateClosedPnl({
+      instrument: position.instrument,
+      side: position.side,
+      entryPrice: position.entryPrice,
       exitPrice,
-      position.quantityLots,
-      commission,
-      slippage,
-    );
-
-    const rMultiple = this.pnlCalculator.calculateRMultiple(
-      position.side,
-      position.entryPrice,
-      exitPrice,
-      position.stopLoss,
-      position.quantityLots,
-      commission,
-      slippage,
-    );
+      quantityUnits: unitsFromLots(position.instrument, position.quantityLots),
+      stopPrice: position.initialStopPrice,
+      initialRiskAmount: position.initialRiskAmount,
+      entryCosts: position.entryCommission,
+      exitCosts: commission,
+    });
 
     const durationMs = new Date(timestamp).getTime() - new Date(position.openedAt).getTime();
 
@@ -126,16 +132,19 @@ export class PositionTracker {
       quantityLots: position.quantityLots,
       grossPnL: pnlResult.grossPnL,
       netPnL: pnlResult.netPnL,
-      pnLPct: pnlResult.pnLPct,
-      rMultiple,
+      pnLPct: pnlResult.pnlPct,
+      rMultiple: pnlResult.rMultiple,
       openedAt: position.openedAt,
       closedAt: timestamp,
       durationMs: Math.max(0, durationMs),
       closeReason,
       notes,
       spreadAtEntry,
-      slippage,
-      commission,
+      slippage: round(position.slippage + slippage),
+      commission: round(position.entryCommission + commission),
+      entryCommission: position.entryCommission,
+      exitCommission: commission,
+      accountingVersion: ACCOUNTING_VERSION,
       riskDecision: position.riskDecision || null,
     };
 
@@ -173,18 +182,17 @@ export class PositionTracker {
    * Get closed trades for a specific date.
    */
   getClosedTradesForDate(date: string): ClosedTrade[] {
-    const targetDate = new Date(date).toDateString();
-    return this.closedTrades.filter((t) => new Date(t.closedAt).toDateString() === targetDate);
+    const targetDate = new Date(date).toISOString().slice(0, 10);
+    return this.closedTrades.filter(
+      (t) => new Date(t.closedAt).toISOString().slice(0, 10) === targetDate,
+    );
   }
 
   /**
    * Calculate total unrealized P&L across all open positions.
    */
   getTotalUnrealizedPnL(): number {
-    return Array.from(this.positions.values()).reduce(
-      (total, pos) => total + pos.unrealizedPnL,
-      0,
-    );
+    return Array.from(this.positions.values()).reduce((total, pos) => total + pos.unrealizedPnL, 0);
   }
 
   /**

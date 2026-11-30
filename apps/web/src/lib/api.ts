@@ -1,3 +1,5 @@
+import type { ApiErrorBody } from '@atc/shared';
+
 export const API_URL =
   process.env.NODE_ENV === 'production'
     ? ''
@@ -50,9 +52,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   const payload = text ? (JSON.parse(text) as unknown) : null;
 
   if (!response.ok) {
-    const error = payload as
-      | { error?: { code?: string; message?: string; details?: unknown } }
-      | null;
+    const error = payload as ApiErrorBody | null;
     throw new ApiError(
       response.status,
       error?.error?.code ?? 'REQUEST_FAILED',
@@ -61,8 +61,13 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     );
   }
 
-  // Unwrap wrapped API responses { status, data, timestamp }
-  if (payload && typeof payload === 'object' && 'data' in payload) {
+  // Unwrap the shared API success envelope { status: 'ok', data, timestamp }.
+  if (
+    payload &&
+    typeof payload === 'object' &&
+    (payload as { status?: unknown }).status === 'ok' &&
+    'data' in payload
+  ) {
     return (payload as { data: T }).data;
   }
 

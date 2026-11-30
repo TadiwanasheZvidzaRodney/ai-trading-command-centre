@@ -12,12 +12,21 @@ A personal, evidence-first trading research and execution workspace for **XAU/US
 - **Deterministic Technical Analysis:** Causal calculations for 8 standard indicators (SMA, EMA, RSI, MACD, ATR, Bollinger Bands, Stochastic, Volume) and 9 candlestick chart patterns with confidence scoring.
 - **Market Structure Detection:** Automated swing high/low mapping, dynamic support/resistance clustering, and trend/range regime classification.
 - **Macro & News Intelligence:** RSS news aggregation with ticker relevance scoring alongside high-impact economic calendar scheduling with event blackout buffers.
-- **AI Analysis & Copilot:** Evidence-grounded market interpretation powered by Google Gemini, local Ollama, or a deterministic facts-only local fallback. Built with strict prompt injection sanitization.
+- **AI Analysis & Copilot:** Evidence-grounded market interpretation powered by Google Gemini, local Ollama, an OpenAI-compatible endpoint, or a deterministic facts-only local fallback. Includes prompt input sanitization.
 - **Deterministic Risk Engine:** Server-side rule validation calculating position sizes from contract specifications, enforcing maximum daily loss, per-trade risk percentage, maximum leverage, minimum reward-to-risk (R:R), correlation caps, and an instant kill switch.
 - **Database-Backed Paper Trading:** Idempotent order placement (`idempotencyKey`), immediate market order execution with adverse slippage and commissions, trailing stop/target tracking, live mark-to-market valuations, and account state reconciliation.
 - **Trade Journal & Analytics:** Detailed trade review logging gross P&L, fees/commissions, net P&L, R-multiple outcomes, win rates, and profit factors.
 - **Event-Driven Backtesting:** Historical strategy simulation with next-bar open fills, stop-first intrabar exit handling, causal indicator series, and 60/20/20 development/validation/out-of-sample data splits. Rejects profitability claims without out-of-sample proof.
 - **Production Hardening:** Session authentication with secure `HttpOnly` cookies, double-submit CSRF tokens, strict rate limits, Helmet security headers, structured Pino logging with credential redaction, audit logging, and automated backup/restore verification drills.
+
+Paper trading and backtests share a [versioned accounting model](docs/accounting-model.md):
+commissions are charged per side, spread/slippage are embedded in fills, and cash
+balance is separate from marked equity. Legacy stored results are flagged, not
+silently recalculated; audited historical migration remains outstanding.
+Paper risk decisions use persisted exposures and server quotes; limit-order fills
+and pending-order changes are revalidated. See [the risk decision policy](docs/risk-decisions.md).
+Paper account mutations require MongoDB replica-set transaction support; see the
+[persistence lifecycle](docs/paper-lifecycle.md) for deployment and recovery semantics.
 
 ---
 
@@ -33,15 +42,15 @@ A personal, evidence-first trading research and execution workspace for **XAU/US
 
 ## Technology Stack
 
-| Layer | Technologies |
-| --- | --- |
-| **Frontend** | Next.js (App Router), React, TypeScript, CSS Variables |
-| **Backend API** | Node.js, Fastify, Zod validation |
-| **Persistence** | MongoDB (Native Node Driver, partial unique indexes) |
-| **Charts** | TradingView Lightweight Charts |
-| **Logging** | Pino structured JSON logging with sensitive field redaction |
-| **Testing** | Vitest (580+ unit and integration tests) |
-| **Monorepo** | npm workspaces |
+| Layer           | Technologies                                                |
+| --------------- | ----------------------------------------------------------- |
+| **Frontend**    | Next.js (App Router), React, TypeScript, CSS Variables      |
+| **Backend API** | Node.js, Fastify, Zod validation                            |
+| **Persistence** | MongoDB (Native Node Driver, partial unique indexes)        |
+| **Charts**      | TradingView Lightweight Charts                              |
+| **Logging**     | Pino structured JSON logging with sensitive field redaction |
+| **Testing**     | Vitest (580+ unit and integration tests)                    |
+| **Monorepo**    | npm workspaces                                              |
 
 ---
 
@@ -52,7 +61,7 @@ apps/
   api/                  Fastify REST API, risk gate, paper trading, and backtest routes
   web/                  Next.js frontend application
 packages/
-  ai-copilot/           AI provider abstraction (Gemini, Ollama, Fallback) & sanitization
+  ai-copilot/           AI provider abstraction (Gemini, Ollama, OpenAI-compatible, Fallback) & sanitization
   backtesting/          Event-driven backtesting engine, strategies, metrics, and data splits
   config/               Environment variable schemas, defaults, and validation
   economic-calendar/    ForexFactory calendar ingestion and time normalisation
@@ -88,9 +97,21 @@ cp .env.example .env
 Key environment configurations in `.env`:
 
 - `AUTH_MODE`: Set to `disabled` for local development; use `session` for production.
-- `MONGODB_URI`: Connection string (defaults to `mongodb://localhost:27017`).
-- `AI_PROVIDER`: `fallback` (offline, facts-only), `gemini` (Google AI Studio key), or `ollama`.
+- `MONGODB_URI`: MongoDB connection string (local replica set default: `mongodb://localhost:27017/?replicaSet=rs0`).
+- `AI_PROVIDER`: `disabled` (offline, deterministic facts-only reports), `gemini`, `ollama`, or `openai-compatible`. Remote providers need `AI_MODEL`; Gemini and OpenAI-compatible also need `AI_API_KEY` (and `AI_BASE_URL` for OpenAI-compatible).
 - `ENABLE_SCHEDULER`: Set to `true` to run background mark-to-market evaluation and ingestion.
+
+Copilot routes are available during normal startup. Local MongoDB runs as a
+single-node replica set because paper order/fill/close/reset mutations require
+transactions; external MongoDB deployments must provide replica-set or sharded
+transaction support. The API refuses startup against a standalone Mongo server.
+
+`AI_TIMEOUT_MS` bounds each provider HTTP request (retries can take longer).
+`AI_PROVIDER=disabled` prevents
+model requests, not market-data fetching: facts-only reports still need quotes
+and candles. Reference quotes preserve missing bid/ask/spread as `null`; the
+Copilot never invents executable prices. With MongoDB connected, successful
+history writes go to `copilot_analyses`; failed writes are logged.
 
 ### 2. Start the Local Database
 

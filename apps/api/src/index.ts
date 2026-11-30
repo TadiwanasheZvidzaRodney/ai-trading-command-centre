@@ -1,6 +1,7 @@
 import { loadEnv } from '@atc/config';
 import { seedAuthUser } from './auth/service.js';
 import { ensureIndexes } from './db/indexes.js';
+import { migratePaperLifecycle } from './db/paper-migrations.js';
 import { MongoConnection } from './db/mongo.js';
 import { createLogger } from './logger.js';
 import { buildServer } from './server.js';
@@ -14,6 +15,7 @@ async function main(): Promise<void> {
 
   try {
     await mongo.connect();
+    await migratePaperLifecycle(mongo.db);
     await ensureIndexes(mongo.db);
     await seedAuthUser(env, mongo.db);
     logger.info(

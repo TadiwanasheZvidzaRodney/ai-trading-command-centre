@@ -23,7 +23,6 @@ export function OpenPositionsList({ positions, isLoading, onClose, error }: Open
 
     try {
       await api.patch(`/api/v1/paper-positions/${positionId}/close`, {
-        closePrice: positions?.find((p) => p.id === positionId)?.currentPrice ?? 0,
         reason: 'manual',
       });
       setConfirmClose(null);

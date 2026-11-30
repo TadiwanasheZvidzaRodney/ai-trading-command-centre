@@ -54,40 +54,16 @@ export const positionSizeResponseSchema = z.object({
  * POST /api/v1/risk/validate-plan
  * Validate a complete trade plan against risk limits
  */
-export const validatePlanRequestSchema = z.object({
-  instrument: instrumentSymbolSchema,
-  side: sideSchema,
-  entryPrice: positiveNumberSchema,
-  stopPrice: positiveNumberSchema,
-  targetPrice: positiveNumberSchema,
-  quantity: positiveNumberSchema,
-  currentPositions: z
-    .array(
-      z.object({
-        instrument: instrumentSymbolSchema,
-        side: sideSchema,
-        quantity: positiveNumberSchema,
-        entryPrice: positiveNumberSchema,
-        stopPrice: positiveNumberSchema.optional(),
-      }),
-    )
-    .default([]),
-  openOrders: z
-    .array(
-      z.object({
-        instrument: instrumentSymbolSchema,
-        side: sideSchema,
-        quantity: positiveNumberSchema,
-        entryPrice: positiveNumberSchema,
-        stopPrice: positiveNumberSchema.optional(),
-        targetPrice: positiveNumberSchema.optional(),
-        createdAt: isoDateSchema.optional(),
-      }),
-    )
-    .default([]),
-  dailyLossUSD: z.number().default(0),
-  accountBalance: positiveNumberSchema.optional(),
-});
+export const validatePlanRequestSchema = z
+  .object({
+    instrument: instrumentSymbolSchema,
+    side: sideSchema,
+    entryPrice: positiveNumberSchema,
+    stopPrice: positiveNumberSchema,
+    targetPrice: positiveNumberSchema,
+    quantity: positiveNumberSchema,
+  })
+  .strict();
 
 export const validatePlanResponseSchema = z.object({
   valid: z.boolean(),
@@ -179,6 +155,7 @@ export const exposureResponseSchema = z.object({
   totalOpenRisk: nonNegativeNumberSchema,
   dailyLoss: z.number(),
   openPositions: z.number().int().nonnegative(),
+  openOrders: z.number().int().nonnegative().optional(),
   dailyTrades: z.number().int().nonnegative(),
   maxOpenRisk: nonNegativeNumberSchema.optional(),
   riskUtilisationPct: z.number().optional(),
@@ -193,19 +170,36 @@ export const exposureResponseSchema = z.object({
  * POST /api/v1/paper-orders
  * Create a new paper order
  */
-export const createPaperOrderRequestSchema = z.object({
-  idempotencyKey: z.string().min(8).max(128),
-  instrument: instrumentSymbolSchema,
-  side: sideSchema,
-  type: z.enum(['market', 'limit']).default('market'),
-  entryPrice: positiveNumberSchema,
-  stopPrice: positiveNumberSchema,
-  targetPrice: positiveNumberSchema,
-  quantity: positiveNumberSchema.optional(),
-  riskPct: z.number().positive().max(100).optional(),
-  limitPrice: positiveNumberSchema.optional(),
-  notes: z.string().max(500).optional(),
-});
+export const createPaperOrderRequestSchema = z
+  .object({
+    idempotencyKey: z.string().min(8).max(128),
+    instrument: instrumentSymbolSchema,
+    side: sideSchema,
+    type: z.enum(['market', 'limit']).default('market'),
+    entryPrice: positiveNumberSchema,
+    stopPrice: positiveNumberSchema,
+    targetPrice: positiveNumberSchema,
+    quantity: positiveNumberSchema.optional(),
+    riskPct: z.number().positive().max(100).optional(),
+    limitPrice: positiveNumberSchema.optional(),
+    notes: z.string().max(500).optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.type === 'limit' && value.limitPrice === undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['limitPrice'],
+        message: 'A limit order requires limitPrice',
+      });
+    }
+    if (value.type === 'market' && value.limitPrice !== undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['limitPrice'],
+        message: 'limitPrice is only valid for a limit order',
+      });
+    }
+  });
 
 export const paperOrderSchema = z.object({
   orderId: z.string().min(1),
@@ -268,13 +262,11 @@ export const cancelPaperOrderResponseSchema = z.object({
  * POST /api/v1/paper-orders/{id}/fill
  * Fill a pending paper order (internal, called by scheduler)
  */
-export const fillPaperOrderRequestSchema = z.object({
-  currentBid: positiveNumberSchema,
-  currentAsk: positiveNumberSchema,
-});
+export const fillPaperOrderRequestSchema = z.object({}).strict();
 
 export const fillPaperOrderResponseSchema = z.object({
   filled: z.boolean(),
+  duplicate: z.boolean().optional(),
   fillPrice: positiveNumberSchema,
   cost: nonNegativeNumberSchema,
   commission: nonNegativeNumberSchema.optional(),
@@ -303,6 +295,9 @@ export const paperPositionSchema = z.object({
   riskAmount: z.number().optional(),
   openedAt: isoDateSchema.optional(),
   status: z.string().optional(),
+  valuationStale: z.boolean().optional(),
+  valuationObservedAt: isoDateSchema.nullable().optional(),
+  valuationReason: z.string().nullable().optional(),
 });
 
 export const listPaperPositionsResponseSchema = z.object({
@@ -314,10 +309,11 @@ export const listPaperPositionsResponseSchema = z.object({
  * PATCH /api/v1/paper-positions/{id}/close
  * Close an open position
  */
-export const closePaperPositionRequestSchema = z.object({
-  closePrice: positiveNumberSchema.optional(),
-  reason: z.enum(['manual', 'stop', 'target']).default('manual'),
-});
+export const closePaperPositionRequestSchema = z
+  .object({
+    reason: z.enum(['manual', 'stop', 'target']).default('manual'),
+  })
+  .strict();
 
 export const closePaperPositionResponseSchema = z.object({
   closed: z.boolean(),
@@ -333,17 +329,7 @@ export const closePaperPositionResponseSchema = z.object({
  * POST /api/v1/paper/evaluate
  * Evaluate open positions against current quotes and close on stop/target.
  */
-export const evaluatePositionsRequestSchema = z.object({
-  quotes: z
-    .array(
-      z.object({
-        instrument: instrumentSymbolSchema,
-        bid: positiveNumberSchema,
-        ask: positiveNumberSchema,
-      }),
-    )
-    .default([]),
-});
+export const evaluatePositionsRequestSchema = z.object({}).strict();
 
 export const evaluatePositionsResponseSchema = z.object({
   evaluated: z.number().int().nonnegative(),
@@ -380,6 +366,10 @@ export const paperTradeSchema = z.object({
   grossPnL: z.number().optional(),
   costs: z.number().optional(),
   realizedPnL: z.number(),
+  realizedPnLPct: z.number().optional(),
+  entryCommission: nonNegativeNumberSchema.optional(),
+  exitCommission: nonNegativeNumberSchema.optional(),
+  accountingVersion: z.number().int().optional(),
   pnLPct: z.number().optional(),
   rMultiple: z.number().nullable(),
   createdAt: isoDateSchema,
@@ -411,12 +401,17 @@ export const paperAnalyticsResponseSchema = z.object({
   totalTrades: z.number().int().nonnegative(),
   openTrades: z.number().int().nonnegative(),
   closedTrades: z.number().int().nonnegative(),
+  wins: z.number().int().nonnegative(),
+  losses: z.number().int().nonnegative(),
+  breakeven: z.number().int().nonnegative(),
+  legacyTrades: z.number().int().nonnegative(),
   winRate: z.number().min(0).max(100),
   profitFactor: nonNegativeNumberSchema.nullable(),
   expectancy: z.number(),
   maxDD: z.number(),
   totalRealizedPnL: z.number(),
   accountBalance: z.number(),
+  equity: z.number(),
   averageR: z.number().nullable().optional(),
   totalR: z.number().nullable().optional(),
   averageWin: z.number().optional(),
@@ -430,6 +425,9 @@ export const paperAnalyticsResponseSchema = z.object({
 export const accountSnapshotResponseSchema = z.object({
   startingBalance: positiveNumberSchema,
   currentBalance: z.number(),
+  equity: z.number(),
+  openEntryCosts: nonNegativeNumberSchema,
+  valuationStale: z.boolean(),
   realizedPnL: z.number(),
   unrealizedPnL: z.number(),
   totalPnL: z.number(),

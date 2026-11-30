@@ -18,8 +18,10 @@ export {
   BaseAIProvider,
   GeminiProvider,
   OllamaProvider,
+  OpenAICompatibleProvider,
   LocalFallbackProvider,
 } from './providers/index.js';
+export type { OpenAICompatibleOptions } from './providers/index.js';
 
 // Prompt building
 export { PromptBuilder, InputSanitizer, SYSTEM_PROMPT, ANALYSIS_PROMPT_TEMPLATE } from './prompt/index.js';

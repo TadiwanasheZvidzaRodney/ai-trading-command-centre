@@ -8,11 +8,8 @@ import { PatternsPanel } from '@/components/PatternsPanel';
 import { StructurePanel } from '@/components/StructurePanel';
 import { TechnicalIndicatorsLegend } from '@/components/TechnicalIndicatorsLegend';
 import {
-  useCandles,
+  useAnalysisSnapshot,
   useInstruments,
-  useTechnical,
-  useTechnicalPatterns,
-  useTechnicalStructure,
 } from '@/lib/hooks';
 import { getTrendBadgeClass } from './utils';
 
@@ -27,25 +24,22 @@ export default function AnalysisPage() {
 
   // Fetch data
   const instruments = useInstruments();
-  const candles = useCandles(selected, timeframe);
-  const technical = useTechnical(selected, timeframe, lookback);
-  const structure = useTechnicalStructure(selected, timeframe);
-  const patterns = useTechnicalPatterns(selected, timeframe);
+  const source = useAnalysisSnapshot(selected, timeframe, lookback);
+  const technical = source.data?.analysis ?? null;
+  const structure = technical?.structure ?? null;
+  const patterns = technical?.patterns ?? null;
+  const snapshot = source.data?.snapshot ?? null;
 
   const instrumentList = instruments.data?.instruments ?? [];
   const selectedInstrument = instrumentList.find((i) => i.symbol === selected);
   const precision = selectedInstrument?.pricePrecision ?? 2;
   const tickSize = selectedInstrument?.tickSize ?? 0.01;
 
-  const isLoading =
-    candles.isLoading || technical.isLoading || structure.isLoading || patterns.isLoading;
-  const error = candles.error || technical.error || structure.error || patterns.error;
+  const isLoading = source.isLoading;
+  const error = source.error;
 
   const handleRefresh = () => {
-    void candles.mutate();
-    void technical.mutate();
-    void structure.mutate();
-    void patterns.mutate();
+    void source.mutate();
   };
 
   return (
@@ -55,13 +49,13 @@ export default function AnalysisPage() {
           <span className="pill accent">Technical Analysis</span>
           <h2>Multi-timeframe technical analysis with indicators and patterns.</h2>
           <p>
-            Real-time chart overlays with SMA 20/50, EMA 9, RSI, MACD, ATR, Bollinger Bands and
+            Closed-candle overlays with SMA 20/50, EMA 9, RSI, MACD, ATR, Bollinger Bands and
             Stochastic indicators. View market structure, support/resistance levels, and detected
             candlestick patterns.
           </p>
         </div>
         <div className="hero-badges">
-          <span className="badge">Live indicators</span>
+          <span className="badge">Closed-bar indicators</span>
           <span className="badge">Pattern detection</span>
           <span className="badge">60s auto-refresh</span>
         </div>
@@ -134,7 +128,7 @@ export default function AnalysisPage() {
 
               <div className="divider" />
 
-              {technical.data && <TechnicalIndicatorsLegend data={technical.data} />}
+              {technical && <TechnicalIndicatorsLegend data={technical} />}
             </div>
           </div>
         </aside>
@@ -148,7 +142,18 @@ export default function AnalysisPage() {
             </div>
           )}
 
-          {isLoading && !technical.data && (
+          {snapshot && (
+            <div className={`banner ${snapshot.decisionReady ? 'info' : 'warning'}`}>
+              <div>
+                <strong>{snapshot.series.provider.displayName} · {snapshot.series.quality}</strong>
+                <div>Closed through {new Date(snapshot.asOf).toLocaleString()} · {snapshot.series.candles.length} candles</div>
+                <div>Snapshot {snapshot.inputHash.slice(0, 12)} · {snapshot.excludedCandles} forming/incomplete bars excluded</div>
+                {!snapshot.decisionReady && <div>Reference display only; not decision-ready.</div>}
+                {snapshot.limitations.map((note) => <div key={note}>{note}</div>)}
+              </div>
+            </div>
+          )}
+          {isLoading && !technical && (
             <div className="banner info">
               <span className="spinner" /> Loading technical analysis…
             </div>
@@ -192,17 +197,17 @@ export default function AnalysisPage() {
                         {selected} · {timeframe} · {lookback} candles
                       </span>
                     </div>
-                    {technical.data && (
+                    {technical && (
                       <span className="badge">
-                        Last update: {new Date(technical.data.timestamp).toLocaleTimeString()}
+                        Last update: {new Date(technical.timestamp).toLocaleTimeString()}
                       </span>
                     )}
                   </div>
                   <div className="card-body">
-                    {candles.data && technical.data ? (
+                    {snapshot && technical ? (
                       <ChartWithIndicators
-                        series={candles.data.series}
-                        technical={technical.data as unknown as any}
+                        series={snapshot.series}
+                        technical={technical}
                         pricePrecision={precision}
                         tickSize={tickSize}
                       />
@@ -223,20 +228,20 @@ export default function AnalysisPage() {
                       <h3 className="card-title">Market Structure</h3>
                       <span className="hint">Trend, levels, swings</span>
                     </div>
-                    {structure.data && (
+                    {structure && (
                       <span
-                        className={`badge ${getTrendBadgeClass(structure.data.structure.trend.direction)}`}
+                        className={`badge ${getTrendBadgeClass(structure.trend.direction)}`}
                       >
-                        {structure.data.structure.trend.direction === 'up'
+                        {structure.trend.direction === 'up'
                           ? '↑ Uptrend'
-                          : structure.data.structure.trend.direction === 'down'
+                          : structure.trend.direction === 'down'
                             ? '↓ Downtrend'
                             : '→ Flat'}
                       </span>
                     )}
                   </div>
                   <div className="card-body">
-                    <StructurePanel structure={structure.data?.structure as unknown as any ?? null} />
+                    <StructurePanel structure={structure} />
                   </div>
                 </div>
               )}
@@ -248,12 +253,12 @@ export default function AnalysisPage() {
                       <h3 className="card-title">Candlestick Patterns</h3>
                       <span className="hint">Detected patterns by confidence</span>
                     </div>
-                    {patterns.data && (
-                      <span className="badge">{patterns.data.patterns.length} patterns</span>
+                    {patterns && (
+                      <span className="badge">{patterns.length} patterns</span>
                     )}
                   </div>
                   <div className="card-body">
-                    <PatternsPanel patterns={patterns.data?.patterns ?? null} />
+                    <PatternsPanel patterns={patterns} />
                   </div>
                 </div>
               )}

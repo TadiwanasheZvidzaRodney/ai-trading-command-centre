@@ -20,7 +20,14 @@ export function AnalyticsMetrics({ analytics, isLoading }: AnalyticsMetricsProps
     );
   }
 
-  const profitFactorClass = analytics.profitFactor > 1 ? 'positive' : analytics.profitFactor > 0.5 ? 'warning' : 'negative';
+  const profitFactorClass =
+    analytics.profitFactor === null
+      ? 'muted'
+      : analytics.profitFactor > 1
+        ? 'positive'
+        : analytics.profitFactor > 0.5
+          ? 'warning'
+          : 'negative';
   const winRateClass = analytics.winRate > 50 ? 'positive' : analytics.winRate > 40 ? 'warning' : 'negative';
   const pnlClass = analytics.totalRealizedPnL >= 0 ? 'positive' : 'negative';
   const expectancyClass = analytics.expectancy > 0 ? 'positive' : 'negative';
@@ -32,6 +39,11 @@ export function AnalyticsMetrics({ analytics, isLoading }: AnalyticsMetricsProps
           <div className="stat-label">Total Trades</div>
           <div className="stat-value">{analytics.closedTrades}</div>
           <div className="stat-hint">{analytics.openTrades} open</div>
+          {analytics.legacyTrades > 0 && (
+            <div className="stat-hint">
+              {analytics.legacyTrades} legacy trades retain prior accounting; review before comparison
+            </div>
+          )}
         </div>
       </div>
 
@@ -46,8 +58,12 @@ export function AnalyticsMetrics({ analytics, isLoading }: AnalyticsMetricsProps
       <div className="card">
         <div className="stat">
           <div className="stat-label">Profit Factor</div>
-          <div className={`stat-value ${profitFactorClass}`}>{analytics.profitFactor.toFixed(2)}</div>
-          <div className="stat-hint">Wins / Losses ratio</div>
+          <div className={`stat-value ${profitFactorClass}`}>
+            {analytics.profitFactor === null ? '—' : analytics.profitFactor.toFixed(2)}
+          </div>
+          <div className="stat-hint">
+            {analytics.profitFactor === null ? 'No losing trades' : 'Wins / Losses ratio'}
+          </div>
         </div>
       </div>
 
@@ -55,6 +71,7 @@ export function AnalyticsMetrics({ analytics, isLoading }: AnalyticsMetricsProps
         <div className="stat">
           <div className="stat-label">Expectancy</div>
           <div className={`stat-value ${expectancyClass}`}>
+            {analytics.expectancy < 0 ? '-' : analytics.expectancy > 0 ? '+' : ''}
             ${Math.abs(analytics.expectancy).toLocaleString('en-US', { maximumFractionDigits: 2 })}
           </div>
           <div className="stat-hint">Avg P&L per trade</div>
@@ -65,7 +82,7 @@ export function AnalyticsMetrics({ analytics, isLoading }: AnalyticsMetricsProps
         <div className="stat">
           <div className="stat-label">Max Drawdown</div>
           <div className="stat-value negative">{analytics.maxDD.toFixed(2)}%</div>
-          <div className="stat-hint">Peak to trough decline</div>
+          <div className="stat-hint">Closed-trade peak to trough</div>
         </div>
       </div>
 
@@ -73,7 +90,7 @@ export function AnalyticsMetrics({ analytics, isLoading }: AnalyticsMetricsProps
         <div className="stat">
           <div className="stat-label">Total Realized P&L</div>
           <div className={`stat-value ${pnlClass}`}>
-            {analytics.totalRealizedPnL >= 0 ? '+' : ''}
+            {analytics.totalRealizedPnL >= 0 ? '+' : '-'}
             ${Math.abs(analytics.totalRealizedPnL).toLocaleString('en-US', { maximumFractionDigits: 2 })}
           </div>
           <div className="stat-hint">Current balance: ${analytics.accountBalance.toLocaleString('en-US', { maximumFractionDigits: 2 })}</div>

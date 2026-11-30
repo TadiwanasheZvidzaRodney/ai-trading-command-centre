@@ -3,7 +3,7 @@ import type { AccountState, LimitCheckResult, RiskLimits } from '../types.js';
 
 /**
  * Check risk limits to prevent over-exposure.
- * 
+ *
  * Hard limits that cannot be bypassed:
  * 1. Per-trade risk limit: Risk per trade cannot exceed account × riskPerTradePct
  * 2. Daily loss limit: Total losses today cannot exceed account × maxDailyLossPct
@@ -14,7 +14,7 @@ import type { AccountState, LimitCheckResult, RiskLimits } from '../types.js';
 export class LimitChecker {
   /**
    * Check all limits against account state.
-   * 
+   *
    * @param riskAmount The risk amount of the proposed new trade in USD
    * @param rewardRisk The reward-to-risk ratio of the proposed trade
    * @param accountState Current account state (positions, orders, P&L)
@@ -34,7 +34,11 @@ export class LimitChecker {
     const perTradeOk = this.checkPerTrade(riskAmount, limits.perTradeLimitUSD, violations);
 
     // 2. Daily loss limit
-    const dailyLossOk = this.checkDailyLoss(accountState.dailyPnL, limits.dailyLossLimitUSD, violations);
+    const dailyLossOk = this.checkDailyLoss(
+      accountState.dailyPnL,
+      limits.dailyLossLimitUSD,
+      violations,
+    );
 
     // 3. Open risk limit
     const currentOpenRisk = this.calculateOpenRisk(accountState);
@@ -73,7 +77,11 @@ export class LimitChecker {
   /**
    * Check per-trade risk limit.
    */
-  private checkPerTrade(riskAmount: number, perTradeLimitUSD: number, violations: string[]): boolean {
+  private checkPerTrade(
+    riskAmount: number,
+    perTradeLimitUSD: number,
+    violations: string[],
+  ): boolean {
     const ok = riskAmount <= perTradeLimitUSD;
     if (!ok) {
       violations.push(
@@ -86,7 +94,11 @@ export class LimitChecker {
   /**
    * Check daily loss limit.
    */
-  private checkDailyLoss(dailyPnL: number, dailyLossLimitUSD: number, violations: string[]): boolean {
+  private checkDailyLoss(
+    dailyPnL: number,
+    dailyLossLimitUSD: number,
+    violations: string[],
+  ): boolean {
     const dailyLoss = Math.min(0, dailyPnL); // Only count losses
     const ok = Math.abs(dailyLoss) <= dailyLossLimitUSD;
     if (!ok) {
@@ -153,9 +165,10 @@ export class LimitChecker {
    * Risk = Quantity × Pip Distance × Pip Value per Lot
    */
   private calculateOpenRisk(accountState: AccountState): number {
-    return accountState.openPositions.reduce((total, position) => {
-      return total + position.riskAmount;
-    }, 0);
+    return (
+      accountState.openPositions.reduce((total, position) => total + position.riskAmount, 0) +
+      accountState.openOrders.reduce((total, order) => total + (order.riskAmount ?? 0), 0)
+    );
   }
 
   /**

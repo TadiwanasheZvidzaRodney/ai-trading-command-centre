@@ -141,13 +141,80 @@ describe('evaluateRisk', () => {
     const result = evaluateRisk({
       ...base,
       openPositions: [
-        { instrument: 'XAU/USD', side: 'buy', quantityLots: 0.01, entryPrice: 2000, stopLoss: 1990, riskAmount: 10 },
-        { instrument: 'XAU/USD', side: 'sell', quantityLots: 0.01, entryPrice: 2000, stopLoss: 2010, riskAmount: 10 },
-        { instrument: 'XAU/USD', side: 'buy', quantityLots: 0.01, entryPrice: 2000, stopLoss: 1990, riskAmount: 10 },
+        {
+          instrument: 'XAU/USD',
+          side: 'buy',
+          quantityLots: 0.01,
+          entryPrice: 2000,
+          stopLoss: 1990,
+          riskAmount: 10,
+        },
+        {
+          instrument: 'XAU/USD',
+          side: 'sell',
+          quantityLots: 0.01,
+          entryPrice: 2000,
+          stopLoss: 2010,
+          riskAmount: 10,
+        },
+        {
+          instrument: 'XAU/USD',
+          side: 'buy',
+          quantityLots: 0.01,
+          entryPrice: 2000,
+          stopLoss: 1990,
+          riskAmount: 10,
+        },
       ],
     });
     expect(result.approved).toBe(false);
     expect(result.code).toBe('MAX_POSITIONS');
+  });
+
+  it('counts contingent order risk against the open-risk limit', () => {
+    const result = evaluateRisk({
+      ...base,
+      quantityLots: 0.1,
+      riskConfig: { ...DEFAULT_RISK_CONFIG, maxPositions: 50, maxOpenRiskPct: 2 },
+      openOrders: [
+        {
+          orderId: 'pending-1',
+          instrument: 'GBP/USD',
+          side: 'sell',
+          quantityLots: 0.15,
+          entryPrice: 1.27,
+          stopLoss: 1.28,
+          targetPrice: 1.24,
+          createdAt: new Date().toISOString(),
+          riskAmount: 150,
+        },
+      ],
+    });
+    expect(result.approved).toBe(false);
+    expect(result.code).toBe('OPEN_RISK_LIMIT');
+  });
+
+  it('fails closed when authoritative event data is unavailable', () => {
+    const result = evaluateRisk({ ...base, eventDataAvailable: false });
+    expect(result.approved).toBe(false);
+    expect(result.code).toBe('EVENT_DATA_UNAVAILABLE');
+  });
+
+  it('reserves round-trip commissions inside per-trade risk', () => {
+    const result = evaluateRisk({ ...base, commissionPerLot: 7 });
+    expect(result.riskAmount).toBe(101.4);
+    expect(result.approved).toBe(false);
+    expect(result.code).toBe('PER_TRADE_RISK');
+  });
+
+  it('includes entry fees in the daily-loss decision when a market fill is immediate', () => {
+    const result = evaluateRisk({
+      ...base,
+      dailyPnL: -299.5,
+      projectedDailyCost: 0.7,
+    });
+    expect(result.approved).toBe(false);
+    expect(result.code).toBe('DAILY_LOSS_LIMIT');
   });
 
   it('rejects a stop on the wrong side of entry', () => {

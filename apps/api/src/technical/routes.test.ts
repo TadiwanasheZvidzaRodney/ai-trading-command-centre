@@ -1,5 +1,5 @@
 import { createEnv } from '@atc/config';
-import type { CandleSeries, InstrumentSymbol } from '@atc/shared';
+import { TIMEFRAME_MS, type CandleSeries, type InstrumentSymbol, type Timeframe } from '@atc/shared';
 import type { MarketDataService } from '@atc/market-data';
 import type { Db } from 'mongodb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -25,7 +25,8 @@ function stubDb(): DatabaseLike {
 // Sample candlestick data for testing
 function createCandleSeries(instrument: string, timeframe: string): CandleSeries {
   const candles = [];
-  const baseTime = Date.UTC(2026, 9, 20); // Oct 20, 2026
+  const period = TIMEFRAME_MS[timeframe as Timeframe];
+  const baseTime = Date.now() - 100 * period;
   let price = 4000;
 
   for (let i = 0; i < 100; i++) {
@@ -35,7 +36,7 @@ function createCandleSeries(instrument: string, timeframe: string): CandleSeries
     const low = Math.min(open, close) - Math.random() * 10;
 
     candles.push({
-      time: baseTime + i * 24 * 60 * 60 * 1000, // 1d candles
+      time: baseTime + i * period,
       open,
       high,
       low,
@@ -55,9 +56,9 @@ function createCandleSeries(instrument: string, timeframe: string): CandleSeries
       quality: 'reference',
     },
     candles,
-    fetchedAt: '2026-10-27T12:00:01.000Z',
-    from: '2026-10-20T00:00:00.000Z',
-    to: '2026-10-27T00:00:00.000Z',
+    fetchedAt: new Date().toISOString(),
+    from: new Date(candles[0]!.time).toISOString(),
+    to: new Date(candles.at(-1)!.time).toISOString(),
     quality: 'reference',
     proxy: false,
     duplicatesRemoved: 0,
@@ -194,7 +195,7 @@ describe('technical analysis API', () => {
 
     expect(response.statusCode).toBe(200);
     const getCandlesMock = marketDataMock.getCandles as any;
-    expect(getCandlesMock).toHaveBeenCalledWith('EUR/USD', '4h', 200);
+    expect(getCandlesMock).toHaveBeenCalledWith('EUR/USD', '4h', 201);
   });
 
   it('accepts custom lookback parameter', async () => {
@@ -208,7 +209,7 @@ describe('technical analysis API', () => {
 
     expect(response.statusCode).toBe(200);
     const getCandlesMock = marketDataMock.getCandles as any;
-    expect(getCandlesMock).toHaveBeenCalledWith('GBP/USD', '1h', 50);
+    expect(getCandlesMock).toHaveBeenCalledWith('GBP/USD', '1h', 51);
   });
 
   it('rejects lookback value above maximum (500)', async () => {
@@ -345,7 +346,7 @@ describe('technical analysis API', () => {
     expect(body.data.instrument).toBe('XAU/USD');
 
     const getCandlesMock = marketDataMock.getCandles as any;
-    expect(getCandlesMock).toHaveBeenCalledWith('XAU/USD', '1d', 50);
+    expect(getCandlesMock).toHaveBeenCalledWith('XAU/USD', '1d', 51);
   });
 
   it('returns 400 for malformed instrument symbols', async () => {
@@ -420,7 +421,7 @@ describe('technical analysis API', () => {
     });
 
     expect(response.statusCode).toBe(503);
-    expect(response.json().error.code).toBe('CANDLE_FETCH_ERROR');
+    expect(response.json().error.code).toBe('CANDLE_SNAPSHOT_UNAVAILABLE');
   });
 
   it('handles technical analysis errors gracefully', async () => {
