@@ -6,7 +6,7 @@ import {
   type Impact,
   type InstrumentSymbol,
 } from '@atc/shared';
-import { fetchJson, type FetchJsonOptions } from './fetch';
+import { CalendarRateLimitError, fetchJson, type FetchJsonOptions } from './fetch';
 import { parseForexFactory } from './forexfactory';
 import {
   CALENDAR_PROVIDER,
@@ -19,6 +19,8 @@ import {
 const PROVIDER_ID = 'forexfactory';
 const DEFAULT_USER_AGENT = 'ATC/0.1 (personal trading research; calendar reference only)';
 const DAY_MS = 86_400_000;
+const MIN_RATE_LIMIT_COOLDOWN_MS = 60_000;
+const MAX_DATE_MS = 8_640_000_000_000_000;
 
 export interface CalendarQuery {
   from?: string;
@@ -36,6 +38,13 @@ function weekWindow(now: Date): { start: Date; end: Date } {
   return { start, end: new Date(start.getTime() + 7 * DAY_MS) };
 }
 
+function rateLimitRetryAt(retryAfter: string | null, now: number): number {
+  const value = retryAfter?.trim() ?? '';
+  const specified = /^\d+$/.test(value) ? now + Number(value) * 1_000 : Date.parse(value);
+  const retryAt = Number.isNaN(specified) ? now : specified;
+  return Math.min(MAX_DATE_MS, Math.max(now + MIN_RATE_LIMIT_COOLDOWN_MS, retryAt));
+}
+
 export class CalendarService {
   private readonly ttlMs: number;
   private readonly cache = new TtlCache<CalendarFeed>();
@@ -44,6 +53,8 @@ export class CalendarService {
   private readonly logger: CalendarLogger | undefined;
   private readonly context: FetchJsonOptions;
   private readonly now: () => Date;
+  private refreshInFlight: Promise<CalendarFeed> | null = null;
+  private rateLimitUntil = 0;
 
   constructor(options: CalendarServiceOptions) {
     this.now = options.now ?? (() => new Date());
@@ -81,7 +92,7 @@ export class CalendarService {
     let cached = true;
     if (!feed || query.force) {
       feed = await this.refresh();
-      cached = false;
+      cached = feed.cached;
     }
 
     const limit = Math.max(1, Math.min(500, query.limit ?? 100));
@@ -100,6 +111,21 @@ export class CalendarService {
   }
 
   async refresh(): Promise<CalendarFeed> {
+    if (this.refreshInFlight) return this.refreshInFlight;
+    const now = this.now().getTime();
+    const cached = this.cache.get('feed', now);
+    if (now < this.rateLimitUntil && cached) return { ...cached, cached: true };
+
+    const request = this.refreshFeed();
+    this.refreshInFlight = request;
+    try {
+      return await request;
+    } finally {
+      this.refreshInFlight = null;
+    }
+  }
+
+  private async refreshFeed(): Promise<CalendarFeed> {
     const now = this.now();
     const fetchedAt = now.toISOString();
     const { start, end } = weekWindow(now);
@@ -152,6 +178,12 @@ export class CalendarService {
       return feed;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Calendar request failed';
+      const receivedAt = this.now().getTime();
+      const retryAt =
+        error instanceof CalendarRateLimitError
+          ? rateLimitRetryAt(error.retryAfter, receivedAt)
+          : null;
+      if (retryAt !== null) this.rateLimitUntil = retryAt;
       this.health.recordFailure(PROVIDER_ID, error);
       this.logger?.warn({ error: message }, 'Calendar refresh failed');
       const feed: CalendarFeed = {
@@ -162,13 +194,21 @@ export class CalendarService {
         fetchedAt,
         cached: false,
         skippedCount: 0,
-        error: `${message}. No calendar events were fabricated.`,
+        error:
+          retryAt === null
+            ? `${message}. No calendar events were fabricated.`
+            : `${message}. Retry after ${new Date(retryAt).toISOString()}. No calendar events were fabricated.`,
         notes: [
           'The calendar provider failed. No placeholder events were generated.',
           'Check /health/providers and retry before relying on this week view.',
         ],
       };
-      this.cache.set('feed', feed, this.ttlMs, this.now().getTime());
+      this.cache.set(
+        'feed',
+        feed,
+        retryAt === null ? this.ttlMs : retryAt - receivedAt,
+        receivedAt,
+      );
       return feed;
     }
   }

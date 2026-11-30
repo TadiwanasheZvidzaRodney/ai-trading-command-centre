@@ -10,6 +10,13 @@ export interface FetchJsonResult<T> {
   latencyMs: number;
 }
 
+export class CalendarRateLimitError extends Error {
+  constructor(readonly retryAfter: string | null) {
+    super('Calendar provider returned HTTP 429');
+    this.name = 'CalendarRateLimitError';
+  }
+}
+
 function retryDelayMs(attempt: number): number {
   return 250 * 2 ** attempt;
 }
@@ -20,7 +27,7 @@ function sleep(ms: number): Promise<void> {
   });
 }
 
-/** Fetch JSON with a hard timeout and bounded retries. 4xx responses are not retried. */
+/** Fetch JSON with a hard timeout and bounded retries; rate limits are returned immediately. */
 export async function fetchJson<T>(
   url: string,
   options: FetchJsonOptions,
@@ -45,7 +52,10 @@ export async function fetchJson<T>(
       });
       const latencyMs = Math.round(performance.now() - started);
       if (!response.ok) {
-        const retryable = response.status === 429 || response.status >= 500;
+        if (response.status === 429) {
+          throw new CalendarRateLimitError(response.headers.get('retry-after'));
+        }
+        const retryable = response.status >= 500;
         const error = new Error(`Calendar provider returned HTTP ${response.status}`);
         if (!retryable) throw error;
         lastError = error;
@@ -58,6 +68,7 @@ export async function fetchJson<T>(
         }
       }
     } catch (error) {
+      if (error instanceof CalendarRateLimitError) throw error;
       lastError =
         error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')
           ? new Error('Calendar request timed out')

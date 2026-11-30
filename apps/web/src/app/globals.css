@@ -1478,6 +1478,11 @@ td strong {
   font-weight: 650;
 }
 
+.calendar-week-header,
+.calendar-week-header .row {
+  flex-wrap: wrap;
+}
+
 .calendar-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));

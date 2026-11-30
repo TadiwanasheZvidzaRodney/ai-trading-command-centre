@@ -127,6 +127,7 @@ export default function CalendarPage() {
   );
   const today = now ?? new Date();
   const error = calendar.error ?? actionError;
+  const unavailable = Boolean(feed?.error || error);
 
   async function handleRefresh() {
     setBusy(true);
@@ -174,14 +175,14 @@ export default function CalendarPage() {
       </div>
 
       {feed?.error && (
-        <div className="banner error">
+        <div className="banner error" role="alert">
           <AlertTriangle size={16} />
           <span>{feed.error}</span>
         </div>
       )}
 
       {error && !feed?.error && (
-        <div className="banner error">
+        <div className="banner error" role="alert">
           <AlertTriangle size={16} />
           <span>{error instanceof Error ? error.message : String(error)}</span>
         </div>
@@ -190,17 +191,25 @@ export default function CalendarPage() {
       <div className="grid grid-4">
         <div className="card stat">
           <div className="stat-label">Events this week</div>
-          <div className="stat-value">{calendar.isLoading ? '…' : events.length}</div>
+          <div className="stat-value">
+            {calendar.isLoading ? '…' : unavailable ? '—' : events.length}
+          </div>
           <div className="stat-hint">
-            {impact ? `${impact} impact filter` : 'USD, EUR and GBP only'}
+            {unavailable
+              ? 'Feed unavailable'
+              : impact
+                ? `${impact} impact filter`
+                : 'USD, EUR and GBP only'}
           </div>
         </div>
         <div className="card stat">
           <div className="stat-label">High impact</div>
           <div className={`stat-value ${highImpact > 0 ? 'warning-text' : ''}`}>
-            {calendar.isLoading ? '…' : highImpact}
+            {calendar.isLoading ? '…' : unavailable ? '—' : highImpact}
           </div>
-          <div className="stat-hint">Highlighted in the week grid</div>
+          <div className="stat-hint">
+            {unavailable ? 'Feed unavailable' : 'Highlighted in the week grid'}
+          </div>
         </div>
         <div className="card stat">
           <div className="stat-label">Fetched</div>
@@ -219,7 +228,7 @@ export default function CalendarPage() {
       </div>
 
       <section className="card">
-        <div className="card-header">
+        <div className="card-header calendar-week-header">
           <div>
             <h3 className="card-title">Week view</h3>
             <span className="hint">
@@ -300,7 +309,9 @@ export default function CalendarPage() {
                     </div>
                     <div className="calendar-day-body">
                       {dayEvents.length === 0 ? (
-                        <p className="calendar-empty">No events</p>
+                        <p className="calendar-empty">
+                          {unavailable ? 'Data unavailable' : 'No events'}
+                        </p>
                       ) : (
                         dayEvents.map((event) => (
                           <EventCard key={event.id} event={event} />
@@ -312,7 +323,7 @@ export default function CalendarPage() {
               })}
             </div>
           )}
-          {feed && events.length === 0 && !feed.error && (
+          {feed && events.length === 0 && !unavailable && (
             <p className="hint" style={{ marginTop: 12 }}>
               No events match the current filters. Nothing was fabricated.
             </p>

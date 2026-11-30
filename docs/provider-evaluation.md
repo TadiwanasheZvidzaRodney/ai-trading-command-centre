@@ -165,6 +165,12 @@ Caveats:
 - Times include an offset; normalise to UTC and display in the user's timezone.
 - Impact labels are source metadata, not a guarantee of market reaction.
 - Verify high-impact events against the primary statistical agency before trading.
+- The provider may return HTTP 429, including from a deployed host even when it
+  works from another network. After a rate limit, the API waits at least one
+  minute and honors a longer `Retry-After`, including for manual refreshes.
+  Cooldowns and request coalescing are in-process and reset on API restart; they
+  do not guarantee access if the provider continues to deny requests. The feed
+  stays unavailable, and paper-risk checks fail closed, until a fresh fetch succeeds.
 
 ## 6. AI providers
 

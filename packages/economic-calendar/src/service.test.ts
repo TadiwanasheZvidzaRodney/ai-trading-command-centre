@@ -120,4 +120,115 @@ describe('CalendarService', () => {
     expect(second.cached).toBe(true);
     expect(calls).toBe(1);
   });
+
+  it.each(['120', 'Thu, 29 Oct 2026 12:02:00 GMT'])(
+    'respects Retry-After %s without immediate retries or forced-refresh bypass',
+    async (retryAfter) => {
+      let time = Date.parse('2026-10-29T12:00:00.000Z');
+      let calls = 0;
+      const service = new CalendarService({
+        env: { CALENDAR_POLL_MINUTES: 60 },
+        now: () => new Date(time),
+        fetch: fakeFetch(() => {
+          calls += 1;
+          return calls === 1
+            ? new Response('rate limited', { status: 429, headers: { 'Retry-After': retryAfter } })
+            : new Response(JSON.stringify(payload), { status: 200 });
+        }),
+      });
+
+      const first = await service.getCalendar();
+      expect(first.error).toEqual(expect.stringContaining('HTTP 429'));
+      expect(first.events).toEqual([]);
+      expect(calls).toBe(1);
+
+      time += 119_999;
+      const blocked = await service.getCalendar({ force: true });
+      expect(blocked.error).toEqual(expect.stringContaining('HTTP 429'));
+      expect(calls).toBe(1);
+
+      time += 1;
+      const recovered = await service.getCalendar();
+      expect(recovered.error).toBeNull();
+      expect(recovered.events).toHaveLength(2);
+      expect(calls).toBe(2);
+    },
+  );
+
+  it.each([null, 'not-a-delay'])(
+    'uses a minimum cooldown for an absent or invalid Retry-After (%s)',
+    async (retryAfter) => {
+      let time = Date.parse('2026-10-29T12:00:00.000Z');
+      let calls = 0;
+      const service = new CalendarService({
+        env: { CALENDAR_POLL_MINUTES: 60 },
+        now: () => new Date(time),
+        fetch: fakeFetch(() => {
+          calls += 1;
+          return calls === 1
+            ? new Response('rate limited', {
+                status: 429,
+                headers: retryAfter === null ? {} : { 'Retry-After': retryAfter },
+              })
+            : new Response(JSON.stringify(payload), { status: 200 });
+        }),
+      });
+
+      expect((await service.getCalendar()).error).toEqual(expect.stringContaining('HTTP 429'));
+      time += 59_999;
+      expect((await service.getCalendar({ force: true })).error).toEqual(
+        expect.stringContaining('HTTP 429'),
+      );
+      expect(calls).toBe(1);
+      time += 1;
+      expect((await service.getCalendar()).error).toBeNull();
+      expect(calls).toBe(2);
+    },
+  );
+
+  it('keeps rate limits longer than the normal cache lifetime', async () => {
+    let time = Date.parse('2026-10-29T12:00:00.000Z');
+    let calls = 0;
+    const service = new CalendarService({
+      env: { CALENDAR_POLL_MINUTES: 1 },
+      now: () => new Date(time),
+      fetch: fakeFetch(() => {
+        calls += 1;
+        return calls === 1
+          ? new Response('rate limited', { status: 429, headers: { 'Retry-After': '180' } })
+          : new Response(JSON.stringify(payload), { status: 200 });
+      }),
+    });
+
+    expect((await service.getCalendar()).error).toEqual(expect.stringContaining('HTTP 429'));
+    time += 60_000;
+    expect((await service.getCalendar()).error).toEqual(expect.stringContaining('HTTP 429'));
+    expect((await service.getCalendar({ force: true })).error).toEqual(
+      expect.stringContaining('HTTP 429'),
+    );
+    expect(calls).toBe(1);
+    time += 120_000;
+    expect((await service.getCalendar()).error).toBeNull();
+    expect(calls).toBe(2);
+  });
+
+  it('coalesces concurrent cold-cache and forced calendar refreshes', async () => {
+    let calls = 0;
+    const resolvers: Array<() => void> = [];
+    const fetch = (async () => {
+      calls += 1;
+      return new Promise<Response>((resolve) => {
+        resolvers.push(() => resolve(new Response(JSON.stringify(payload), { status: 200 })));
+      });
+    }) as typeof globalThis.fetch;
+    const service = new CalendarService({ env: { CALENDAR_POLL_MINUTES: 60 }, now, fetch });
+
+    const first = service.getCalendar();
+    const second = service.getCalendar({ force: true });
+    resolvers.forEach((resolve) => resolve());
+    const feeds = await Promise.all([first, second]);
+
+    expect(feeds.map((feed) => feed.events.length)).toEqual([2, 2]);
+    expect(calls).toBe(1);
+  });
 });

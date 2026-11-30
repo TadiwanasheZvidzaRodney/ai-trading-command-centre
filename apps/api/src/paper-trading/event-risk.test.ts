@@ -173,6 +173,39 @@ describe('PaperTradingService.eventRisk', () => {
     expect(result.error).toContain('incomplete');
   });
 
+  it('blocks risk after a rate-limited refresh rather than trusting an earlier feed', async () => {
+    let calls = 0;
+    const calendar = new CalendarService({
+      env: { CALENDAR_POLL_MINUTES: 60 },
+      now: () => now,
+      fetch: (async () => {
+        calls += 1;
+        if (calls === 2) {
+          return new Response('rate limited', { status: 429, headers: { 'Retry-After': '120' } });
+        }
+        return new Response(
+          JSON.stringify([
+            {
+              title: 'Low-impact USD release',
+              country: 'USD',
+              date: '2026-12-01T12:00:00Z',
+              impact: 'Low',
+            },
+          ]),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+    const paper = service(feed(), now, calendar);
+
+    expect(await paper.eventRisk('EUR/USD')).toEqual({ available: true, minutesUntilNext: null });
+    expect((await calendar.getCalendar({ force: true })).error).toEqual(
+      expect.stringContaining('HTTP 429'),
+    );
+    expect(await paper.eventRisk('EUR/USD')).toEqual({ available: false, minutesUntilNext: null });
+    expect(calls).toBe(2);
+  });
+
   it('does not interpret an empty feed as verified no-event coverage', async () => {
     const assessment = await service(feed({ events: [] })).eventRisk('EUR/USD');
     expect(assessment).toEqual({ available: false, minutesUntilNext: null });
