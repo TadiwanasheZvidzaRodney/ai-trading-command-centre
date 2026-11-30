@@ -97,4 +97,23 @@ describe('environment validation', () => {
       }),
     ).toThrow(/AI_BASE_URL/);
   });
+
+  it.each([
+    ['AI_API_KEY', '   '],
+    ['AI_MODEL', '   '],
+    ['AI_BASE_URL', 'https://user:password@gateway.example/v1'],
+    ['AI_BASE_URL', 'https://gateway.example/v1?token=secret'],
+    ['AI_BASE_URL', 'https://gateway.example/v1?'],
+    ['AI_BASE_URL', 'https://gateway.example/v1#fragment'],
+    ['AI_BASE_URL', 'https://gateway.example/v1#'],
+  ])('rejects unsafe or blank OpenAI configuration in %s', (field, value) => {
+    expect(() => createEnv({
+      ...base,
+      AI_PROVIDER: 'openai-compatible',
+      AI_BASE_URL: 'https://api.openai.com/v1',
+      AI_API_KEY: 'test-key',
+      AI_MODEL: 'test-model',
+      [field]: value,
+    })).toThrow(new RegExp(field));
+  });
 });

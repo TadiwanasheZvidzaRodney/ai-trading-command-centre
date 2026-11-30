@@ -98,6 +98,7 @@ describe('AIAnalysisService', () => {
       })));
     const report = await configured.analyze(mockRequest, mockEvidence);
     expect(report.model).toBe('openai-compatible');
+    expect(report.model_version).toBe('configured-model');
     expect(report.fallback).toBe(false);
   });
 
@@ -113,6 +114,22 @@ describe('AIAnalysisService', () => {
     expect(report.fallback).toBe(true);
     expect(report.report).toContain('Facts Only');
     expect(report.evidence).toEqual(mockEvidence);
+  });
+
+  it('does not attribute a facts-only report to a provider whose inference failed', async () => {
+    const configured = new AIAnalysisService({
+      provider: 'openai-compatible',
+      openaiBaseUrl: 'https://gateway.example/v1',
+      openaiApiKey: 'key',
+      openaiModel: 'configured-model',
+    });
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(Response.json({ data: [] }))
+      .mockResolvedValueOnce(new Response('provider error', { status: 401 })));
+    const report = await configured.analyze(mockRequest, mockEvidence);
+    expect(report.fallback).toBe(true);
+    expect(report.model).toBeNull();
+    expect(report.model_version).toBeUndefined();
   });
 
   it('rejects invalid evidence rather than hiding it behind a facts-only fallback', async () => {

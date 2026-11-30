@@ -8,6 +8,12 @@ export interface OpenAICompatibleOptions {
   timeoutMs?: number;
 }
 
+class OpenAIRequestError extends Error {
+  constructor(message: string, readonly retryable = false) {
+    super(message);
+  }
+}
+
 /**
  * Minimal OpenAI-compatible chat-completions provider.
  *
@@ -21,16 +27,32 @@ export class OpenAICompatibleProvider extends BaseAIProvider {
   private readonly baseUrl: string;
   private readonly apiKey: string;
   private readonly model: string;
+  readonly modelVersion: string;
   private readonly timeoutMs: number;
 
   constructor(options: OpenAICompatibleOptions) {
     super();
-    if (!options.baseUrl || !options.apiKey) {
-      throw new Error('OpenAI-compatible provider requires a base URL and API key');
+    let url: URL;
+    try {
+      url = new URL(options.baseUrl);
+    } catch {
+      throw new Error('OpenAI-compatible provider requires a valid HTTP(S) base URL');
     }
-    this.baseUrl = options.baseUrl.replace(/\/+$/, '');
-    this.apiKey = options.apiKey;
-    this.model = options.model;
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') ||
+        url.username || url.password || url.href.includes('?') || url.href.includes('#')) {
+      throw new Error('OpenAI-compatible provider requires a safe HTTP(S) base URL');
+    }
+    if (!options.apiKey.trim() || !options.model.trim()) {
+      throw new Error('OpenAI-compatible provider requires an API key and model');
+    }
+    if (options.timeoutMs !== undefined &&
+        (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > 300_000)) {
+      throw new Error('OpenAI-compatible provider requires a valid timeout');
+    }
+    this.baseUrl = url.toString().replace(/\/+$/, '');
+    this.apiKey = options.apiKey.trim();
+    this.model = options.model.trim();
+    this.modelVersion = this.model;
     this.timeoutMs = options.timeoutMs ?? 60_000;
   }
 
@@ -47,43 +69,58 @@ export class OpenAICompatibleProvider extends BaseAIProvider {
   async analyze(prompt: string, temperature: number): Promise<string> {
     return this.retry(async () => {
       const started = Date.now();
-      const response = await fetch(`${this.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: this.model,
-          temperature,
-          max_tokens: 2000,
-          messages: [{ role: 'user', content: prompt }],
-        }),
-        signal: AbortSignal.timeout(this.timeoutMs),
-      });
+      let response: Response;
+      try {
+        response = await fetch(`${this.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: this.model,
+            temperature,
+            max_tokens: 2000,
+            messages: [{ role: 'user', content: prompt }],
+          }),
+          signal: AbortSignal.timeout(this.timeoutMs),
+        });
+      } catch {
+        throw new OpenAIRequestError('OpenAI-compatible connection failed', true);
+      }
 
       if (!response.ok) {
-        const error = await response.text();
-        throw new Error(`HTTP ${response.status}: ${error.slice(0, 500)}`);
+        throw new OpenAIRequestError(
+          `OpenAI-compatible HTTP ${response.status}`,
+          response.status === 429 || (response.status >= 500 && response.status <= 599),
+        );
       }
 
-      const data = (await response.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-        error?: { message?: string };
-      };
-
-      if (data.error) {
-        throw new Error(`OpenAI-compatible API error: ${data.error.message}`);
+      let data: unknown;
+      try {
+        data = await response.json();
+      } catch (error) {
+        if (error instanceof Error &&
+            (error.name === 'TimeoutError' || error.name === 'AbortError' || error instanceof TypeError)) {
+          throw new OpenAIRequestError('OpenAI-compatible connection failed', true);
+        }
+        throw new OpenAIRequestError('Invalid OpenAI-compatible response');
       }
 
-      const text = data.choices?.[0]?.message?.content;
+      const choices = typeof data === 'object' && data !== null && 'choices' in data
+        ? data.choices : undefined;
+      const first = Array.isArray(choices) ? choices[0] : undefined;
+      const message: unknown = typeof first === 'object' && first !== null && 'message' in first
+        ? first.message : undefined;
+      const text = typeof message === 'object' && message !== null && 'content' in message
+        ? message.content : undefined;
       if (typeof text !== 'string' || text.trim().length === 0) {
-        throw new Error('No text content in OpenAI-compatible response');
+        throw new OpenAIRequestError('No text content in OpenAI-compatible response');
       }
 
       this.log.info({ latency: Date.now() - started, model: this.model }, 'Analysis completed');
       return text;
-    });
+    }, 2, 1000, (error) => error instanceof OpenAIRequestError && error.retryable);
   }
 
   async healthCheck(): Promise<HealthCheckResult> {
@@ -106,11 +143,11 @@ export class OpenAICompatibleProvider extends BaseAIProvider {
         latencyMs: latency,
         message: 'OpenAI-compatible endpoint responsive',
       };
-    } catch (error) {
+    } catch {
       return {
         status: 'error',
         latencyMs: Date.now() - started,
-        message: error instanceof Error ? error.message : 'Unknown error',
+        message: 'OpenAI-compatible connection failed',
       };
     }
   }

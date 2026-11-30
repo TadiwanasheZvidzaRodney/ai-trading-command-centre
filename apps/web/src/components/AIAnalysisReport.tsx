@@ -45,9 +45,9 @@ export function AIAnalysisReport({
   return (
     <div className="report-container card">
       {fallback && (
-        <div className="banner warning">
+        <div className="banner warning" role="status">
           <AlertTriangle size={16} />
-          <span>AI model unavailable ({fallbackReason}). Showing analysis facts only.</span>
+          <span>AI model unavailable{fallbackReason ? ` (${fallbackReason})` : ''}. Showing analysis facts only.</span>
         </div>
       )}
 
@@ -60,8 +60,8 @@ export function AIAnalysisReport({
           <div className="header-row">
             <span className="label">Model:</span>
             <span>
-              {report.model
-                ? `${report.model} (${inferenceTimeMs}ms)`
+              {!fallback && report.model
+                ? `${report.model}${report.model_version ? ` / ${report.model_version}` : ''} (${inferenceTimeMs}ms)`
                 : 'Fallback analysis'}
             </span>
           </div>

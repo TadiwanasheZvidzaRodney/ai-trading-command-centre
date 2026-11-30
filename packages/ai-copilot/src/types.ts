@@ -103,6 +103,7 @@ export type AnalysisReport = z.infer<typeof AnalysisReportSchema>;
 
 export interface AIProvider {
   name: string;
+  readonly modelVersion?: string;
   available(): Promise<boolean>;
   analyze(prompt: string, temperature: number): Promise<string>;
   healthCheck(): Promise<HealthCheckResult>;

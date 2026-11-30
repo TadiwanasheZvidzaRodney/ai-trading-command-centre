@@ -142,6 +142,7 @@ function fixtures(
   overrides: {
     quoteResult?: Quote | Error;
     candleResult?: Candle[];
+    candleProxy?: boolean;
     calendarResult?: unknown;
     newsResult?: unknown;
   } = {},
@@ -159,8 +160,14 @@ function fixtures(
         const values = overrides.candleResult ?? candles(80, TIMEFRAME_MS[timeframe]);
         return { series: {
           instrument, timeframe, candles: values,
-          provider: { id: 'fixture-candles', displayName: 'Fixture candles', quality: 'reference' },
-          quality: 'reference', proxy: false, fetchedAt: NOW.toISOString(),
+          provider: {
+            id: 'fixture-candles',
+            displayName: 'Fixture candles',
+            quality: overrides.candleProxy ? 'proxy' : 'reference',
+          },
+          quality: overrides.candleProxy ? 'proxy' : 'reference',
+          proxy: overrides.candleProxy ?? false,
+          fetchedAt: NOW.toISOString(),
           from: new Date(values[0]?.time ?? NOW.getTime()).toISOString(),
           to: new Date(values.at(-1)?.time ?? NOW.getTime()).toISOString(),
           gaps: [], duplicatesRemoved: 0, notes: [],
@@ -264,6 +271,9 @@ function service(
   return new CopilotAnalysisService({
     env: {
       AI_PROVIDER: options.provider ?? 'disabled',
+      AI_BASE_URL: 'http://copilot.test/v1',
+      AI_API_KEY: 'test-api-key',
+      AI_MODEL: 'fixture-model',
       AI_TIMEOUT_MS: 5_000,
     },
     marketData: fake.marketData,
@@ -332,6 +342,22 @@ describe('CopilotAnalysisService', () => {
       code: 'NO_CANDLES_AVAILABLE',
       statusCode: 503,
     });
+  });
+
+  it('does not call an AI provider when candle evidence is unsafe', async () => {
+    const fetchMock = vi.fn(async (): Promise<Response> => Response.json({ choices: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await expect(
+        service(fixtures({ candleProxy: true }), { provider: 'openai-compatible' }).analyze(request),
+      ).rejects.toMatchObject({
+        code: 'DATA_NOT_DECISION_READY',
+        statusCode: 503,
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('continues without calendar or news data when those feeds fail', async () => {
@@ -441,6 +467,44 @@ describe('CopilotAnalysisService', () => {
       lastError: null,
       lastErrorAt: null,
     });
+  });
+
+  it('shows a sanitized facts-only fallback and degraded health after an upstream error', async () => {
+    const fetchMock = vi.fn(async (input: unknown): Promise<Response> => {
+      const url = String(input);
+      if (url.endsWith('/models')) return Response.json({ data: [] });
+      if (url.endsWith('/chat/completions')) {
+        return new Response(
+          JSON.stringify({
+            error:
+              'Rejected token UPSTREAM_PRIVATE_TOKEN_SENTINEL for account ACCOUNT_PRIVATE_SENTINEL',
+          }),
+          { status: 401, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      throw new Error(`Unexpected mocked fetch URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const copilot = service(fixtures(), { provider: 'openai-compatible' });
+      const report = await copilot.analyze(request);
+      const health = await copilot.healthCheck();
+
+      expect(report.fallback).toBe(true);
+      expect(report.report).toContain('Facts Only');
+      expect(report.fallback_reason).toBeDefined();
+      expect(health.status).toBe('degraded');
+      expect(health.message).toContain('facts-only fallback');
+      const visibleState = JSON.stringify({
+        fallbackReason: report.fallback_reason,
+        report: report.report,
+        health,
+      });
+      expect(visibleState).not.toContain('UPSTREAM_PRIVATE_TOKEN_SENTINEL');
+      expect(visibleState).not.toContain('ACCOUNT_PRIVATE_SENTINEL');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

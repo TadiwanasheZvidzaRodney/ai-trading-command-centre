@@ -16,7 +16,8 @@ export abstract class BaseAIProvider implements AIProvider {
   protected async retry<T>(
     fn: () => Promise<T>,
     maxAttempts: number = 2,
-    delayMs: number = 1000
+    delayMs: number = 1000,
+    shouldRetry?: (error: Error) => boolean,
   ): Promise<T> {
     let lastError: Error | null = null;
 
@@ -27,11 +28,12 @@ export abstract class BaseAIProvider implements AIProvider {
         lastError = error instanceof Error ? error : new Error(String(error));
 
         // Check if error is retryable (transient)
-        const isRetryable =
-          error instanceof Error &&
-          (error.message.includes('429') ||
-            error.message.includes('5') ||
-            error.message.includes('timeout'));
+        const isRetryable = shouldRetry
+          ? shouldRetry(lastError)
+          : error instanceof Error &&
+            (error.message.includes('429') ||
+              error.message.includes('5') ||
+              error.message.includes('timeout'));
 
         if (!isRetryable || attempt === maxAttempts) {
           throw lastError;

@@ -199,14 +199,14 @@ export const envSchema = z
     }
 
     if (env.AI_PROVIDER === 'gemini' || env.AI_PROVIDER === 'openai-compatible') {
-      if (!env.AI_API_KEY) {
+      if (!env.AI_API_KEY?.trim()) {
         ctx.addIssue({
           code: 'custom',
           message: 'AI_API_KEY is required for the selected AI provider',
           path: ['AI_API_KEY'],
         });
       }
-      if (!env.AI_MODEL) {
+      if (!env.AI_MODEL?.trim()) {
         ctx.addIssue({
           code: 'custom',
           message: 'AI_MODEL is required for the selected AI provider',
@@ -221,6 +221,17 @@ export const envSchema = z
         message: 'AI_BASE_URL is required for the OpenAI-compatible provider (for example https://api.openai.com/v1)',
         path: ['AI_BASE_URL'],
       });
+    }
+
+    if (env.AI_PROVIDER === 'openai-compatible' && env.AI_BASE_URL && isValidUrl(env.AI_BASE_URL)) {
+      const url = new URL(env.AI_BASE_URL);
+      if (url.username || url.password || url.href.includes('?') || url.href.includes('#')) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'AI_BASE_URL must not contain credentials, a query, or a fragment',
+          path: ['AI_BASE_URL'],
+        });
+      }
     }
 
     if (env.AI_PROVIDER === 'ollama' && !env.AI_MODEL) {

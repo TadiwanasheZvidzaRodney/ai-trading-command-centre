@@ -109,6 +109,7 @@ export class AIAnalysisService {
       // Select and use provider
       let selectedProvider: AIProvider | null = null;
       let modelName: string | null = null;
+      let modelVersion: string | undefined;
       let reportText = '';
       let fallback = false;
       let fallbackReason: string | undefined;
@@ -124,6 +125,7 @@ export class AIAnalysisService {
         modelName = selectedProvider.name;
         const inferenceStart = Date.now();
         reportText = await selectedProvider.analyze(prompt, request.temperature ?? 0.7);
+        modelVersion = selectedProvider.modelVersion;
         inferenceTimeMs = Date.now() - inferenceStart;
 
         logger.info(
@@ -132,6 +134,8 @@ export class AIAnalysisService {
         );
       } catch (error) {
         fallback = true;
+        modelName = null;
+        modelVersion = undefined;
         fallbackReason = error instanceof Error ? error.message : 'Unknown error';
 
         logger.warn(
@@ -156,6 +160,7 @@ export class AIAnalysisService {
       const result: AnalysisReport = {
         report: formattedReport,
         model: modelName,
+        model_version: modelVersion,
         temperature: request.temperature ?? 0.7,
         generated_at: new Date().toISOString(),
         inference_time_ms: inferenceTimeMs,

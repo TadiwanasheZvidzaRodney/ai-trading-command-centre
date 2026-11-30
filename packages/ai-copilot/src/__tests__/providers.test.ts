@@ -77,8 +77,95 @@ describe('OpenAI-compatible provider', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('connection refused')));
     expect(await new OpenAICompatibleProvider(options).healthCheck()).toMatchObject({
       status: 'error',
-      message: 'connection refused',
+      message: 'OpenAI-compatible connection failed',
     });
+  });
+
+  it('does not expose network error details in health responses', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('test-secret-123')));
+    const health = await new OpenAICompatibleProvider(options).healthCheck();
+    expect(health.status).toBe('error');
+    expect(health.message).not.toContain('test-secret-123');
+  });
+
+  it.each([
+    { baseUrl: 'https://user:secret@gateway.example/v1' },
+    { baseUrl: 'https://gateway.example/v1?token=secret' },
+    { baseUrl: 'https://gateway.example/v1?' },
+    { baseUrl: 'https://gateway.example/v1#fragment' },
+    { baseUrl: 'https://gateway.example/v1#' },
+    { baseUrl: 'not a URL' },
+    { apiKey: '  ' },
+    { model: '  ' },
+    { timeoutMs: 0 },
+  ])('rejects invalid provider options', (override) => {
+    expect(() => new OpenAICompatibleProvider({ ...options, ...override })).toThrow();
+  });
+
+  it.each([401, 403, 400])('does not expose HTTP %i response bodies or retry', async (status) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('test-secret-123', { status }));
+    vi.stubGlobal('fetch', fetchMock);
+    let message = '';
+    try {
+      await new OpenAICompatibleProvider(options).analyze('Evidence', 0.7);
+    } catch (error) {
+      message = String(error);
+    }
+    expect(message).toContain(`HTTP ${status}`);
+    expect(message).not.toContain('test-secret-123');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([429, 500, 503])('retries HTTP %i once', async (status) => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('unavailable', { status }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'Recovered' } }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(new OpenAICompatibleProvider(options).analyze('Evidence', 0.7))
+      .resolves.toBe('Recovered');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries network failures once without exposing the error detail', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error('test-secret-123'));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(new OpenAICompatibleProvider(options).analyze('Evidence', 0.7))
+      .rejects.not.toThrow('test-secret-123');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries when the response body times out', async () => {
+    const first = new Response('{}', { status: 200 });
+    vi.spyOn(first, 'json').mockRejectedValue(new DOMException('Timed out', 'TimeoutError'));
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'Recovered' } }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(new OpenAICompatibleProvider(options).analyze('Evidence', 0.7))
+      .resolves.toBe('Recovered');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    'null',
+    '{"choices":{}}',
+    '{"error":{"message":"test-secret-123"}}',
+    '{invalid json',
+  ])('rejects malformed or invalid completion safely without retry', async (body) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(body, {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    let message = '';
+    try {
+      await new OpenAICompatibleProvider(options).analyze('Evidence', 0.7);
+    } catch (error) {
+      message = String(error);
+    }
+    expect(message).toMatch(/response/i);
+    expect(message).not.toContain('test-secret-123');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

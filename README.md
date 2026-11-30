@@ -106,10 +106,40 @@ single-node replica set because paper order/fill/close/reset mutations require
 transactions; external MongoDB deployments must provide replica-set or sharded
 transaction support. The API refuses startup against a standalone Mongo server.
 
+#### Configure OpenAI for Copilot
+
+Set these variables in the server's private `.env` (do not commit it):
+
+```dotenv
+AI_PROVIDER=openai-compatible
+AI_BASE_URL=https://api.openai.com/v1
+AI_API_KEY=<your-private-openai-key>
+AI_MODEL=<your-chat-completions-model>
+AI_TIMEOUT_MS=60000
+```
+
+The application reads `AI_API_KEY`, not `OPENAI_API_KEY`. Select a model available
+to your account that supports Chat Completions with `temperature` and `max_tokens`.
+Restart the API after changing the environment. Requests may incur charges: configure
+billing and spending limits with OpenAI. The application's general API rate limit is
+not a spending cap; retries can create additional requests. Always use HTTPS for
+remote endpoints: the compatible adapter also permits HTTP for local gateways, and
+HTTP sends the API key without transport encryption.
+
+The provider receives the analysis prompt and market evidence, including quote,
+indicator, structure, news-theme and calendar context. Account, trade and journal
+data are not included. Reports are research only; AI cannot execute or modify trades.
+If the provider fails, Copilot labels its deterministic facts-only report and shows
+a safe failure reason. Model responses may be incorrect and require independent
+verification. OpenAI credentials, model access, and real connectivity require a
+separate live check; automated tests use mocked provider requests.
+
 `AI_TIMEOUT_MS` bounds each provider HTTP request (retries can take longer).
 `AI_PROVIDER=disabled` prevents
 model requests, not market-data fetching: facts-only reports still need quotes
-and candles. Reference quotes preserve missing bid/ask/spread as `null`; the
+and candles. Copilot requires fresh, direct, gap-free closed candles and a fresh,
+direct quote; unavailable or unsuitable market data prevents the model call.
+Reference quotes preserve missing bid/ask/spread as `null`; the
 Copilot never invents executable prices. With MongoDB connected, successful
 history writes go to `copilot_analyses`; failed writes are logged.
 
