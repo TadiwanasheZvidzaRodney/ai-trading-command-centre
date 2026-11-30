@@ -244,21 +244,44 @@ export class PaperTradingService {
     if (!this.calendar) return { available: false, minutesUntilNext: null };
     try {
       const now = this.now();
-      const feed = await this.calendar.getCalendar({
-        impact: 'high',
-        from: now.toISOString(),
-        to: new Date(now.getTime() + DAY_MS).toISOString(),
-        limit: 50,
+      const feed = await this.calendar.getCalendar({ limit: 500 });
+      const weekStart = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - now.getUTCDay()),
+      );
+      const weekEnd = new Date(weekStart.getTime() + 7 * DAY_MS);
+      const horizonEnd = now.getTime() + DAY_MS;
+      const fetchedAt = Date.parse(feed.fetchedAt);
+      const hasMalformedEvent = feed.events.some((event) => {
+        const scheduled = Date.parse(event.scheduledAt);
+        return (
+          !Number.isFinite(scheduled) ||
+          scheduled < weekStart.getTime() ||
+          scheduled >= weekEnd.getTime() ||
+          event.impact === 'unknown'
+        );
       });
+      const coverageValid =
+        !feed.error &&
+        feed.skippedCount === 0 &&
+        feed.events.length > 0 &&
+        feed.events.length < 500 &&
+        Number.isFinite(fetchedAt) &&
+        fetchedAt <= now.getTime() &&
+        !hasMalformedEvent &&
+        Date.parse(feed.weekStart) === weekStart.getTime() &&
+        Date.parse(feed.weekEnd) === weekEnd.getTime() &&
+        weekEnd.getTime() > horizonEnd;
+      if (!coverageValid) return { available: false, minutesUntilNext: null };
+
       const upcoming = feed.events
         .filter(
           (event) =>
-            event.instruments.includes(instrument) || event.instruments.includes('XAU/USD'),
+            event.impact === 'high' &&
+            (event.instruments.includes(instrument) || event.instruments.includes('XAU/USD')),
         )
         .map((event) => Date.parse(event.scheduledAt))
         .filter((scheduled) => scheduled >= now.getTime())
         .sort((a, b) => a - b)[0];
-      if (feed.error) return { available: false, minutesUntilNext: null };
       if (upcoming === undefined) return { available: true, minutesUntilNext: null };
       return {
         available: true,

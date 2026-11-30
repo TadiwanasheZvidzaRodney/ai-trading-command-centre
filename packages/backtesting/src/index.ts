@@ -18,4 +18,4 @@ export {
   equityCurveFromTrades,
   maxDrawdownFromCurve,
 } from './metrics.js';
-export { runBacktest } from './engine.js';
+export { BACKTEST_ENGINE_VERSION, runBacktest } from './engine.js';

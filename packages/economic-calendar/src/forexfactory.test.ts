@@ -46,7 +46,7 @@ describe('Forex Factory parser', () => {
   it('normalises supported events to UTC and sorts them', () => {
     const parsed = parseForexFactory(payload, '2026-10-29T12:00:00.000Z');
     expect(parsed.events).toHaveLength(3);
-    expect(parsed.skipped).toBe(2);
+    expect(parsed.skipped).toBe(1);
     expect(parsed.events.map((event) => event.scheduledAt)).toEqual([
       '2026-10-28T12:30:00.000Z',
       '2026-10-28T18:00:00.000Z',
@@ -69,6 +69,32 @@ describe('Forex Factory parser', () => {
     const euro = parsed.events.find((event) => event.currency === 'EUR');
     expect(euro?.instruments).toEqual(['EUR/USD']);
     expect(euro?.forecast).toBeNull();
+  });
+
+  it('counts malformed and unrecognized currency values instead of silently filtering them', () => {
+    const rows = ['US D', 'US', 'USX', 'AUD'].map((country) => ({
+      title: 'Release',
+      country,
+      date: '2026-10-28T14:00:00Z',
+      impact: 'High',
+    }));
+    const parsed = parseForexFactory(rows, '2026-10-28T12:00:00Z');
+
+    expect(parsed.events).toEqual([]);
+    expect(parsed.skipped).toBe(3);
+  });
+
+  it('filters known unsupported calendar currencies without marking coverage incomplete', () => {
+    const rows = ['AUD', 'CAD', 'CHF', 'CNY', 'JPY', 'NZD'].map((country) => ({
+      title: 'Release',
+      country,
+      date: '2026-10-28T14:00:00Z',
+      impact: 'High',
+    }));
+    const parsed = parseForexFactory(rows, '2026-10-28T12:00:00Z');
+
+    expect(parsed.events).toEqual([]);
+    expect(parsed.skipped).toBe(0);
   });
 
   it('rejects a non-array payload instead of inventing events', () => {
@@ -99,5 +125,22 @@ describe('Forex Factory parser', () => {
       '2026-10-30T07:29:00.000Z',
       '2026-11-02T08:29:00.000Z',
     ]);
+  });
+
+  it('marks supported events with unknown impact as incomplete risk data', () => {
+    const parsed = parseForexFactory(
+      [
+        {
+          title: 'Unclassified USD release',
+          country: 'USD',
+          date: '2026-10-28T14:00:00Z',
+          impact: 'unexpected-label',
+        },
+      ],
+      '2026-10-28T12:00:00.000Z',
+    );
+
+    expect(parsed.events[0]?.impact).toBe('unknown');
+    expect(parsed.skipped).toBe(1);
   });
 });

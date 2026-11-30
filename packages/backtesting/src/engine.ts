@@ -27,6 +27,7 @@ import type {
 
 const MIN_OUT_OF_SAMPLE_TRADES = 10;
 const WARMUP_BUFFER = 2;
+export const BACKTEST_ENGINE_VERSION = 2;
 
 function normalizeCandles(candles: readonly Candle[], config: BacktestConfig): Candle[] {
   const from = Date.parse(config.from);
@@ -58,6 +59,7 @@ function hashInputs(
 ): string {
   const payload = {
     accountingVersion: ACCOUNTING_VERSION,
+    backtestEngineVersion: BACKTEST_ENGINE_VERSION,
     strategyId,
     config: {
       instrument: config.instrument,
@@ -164,6 +166,7 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
     ]);
     return {
       id,
+      engineVersion: BACKTEST_ENGINE_VERSION,
       accountingVersion: ACCOUNTING_VERSION,
       inputHash,
       createdAt: now().toISOString(),
@@ -397,13 +400,35 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
 
   const metrics = computeMetrics(trades, config.initialEquity, equityCurve);
   const splitMetrics = buildSplitMetrics(trades, split, config.initialEquity);
-  const verdict = classifyVerdict(splitMetrics.outOfSample);
-
-  if (splitMetrics.outOfSample.trades < MIN_OUT_OF_SAMPLE_TRADES) {
-    warnings.push(
-      `Out-of-sample evidence is thin (${splitMetrics.outOfSample.trades} trades, need at least ${MIN_OUT_OF_SAMPLE_TRADES}). Do not claim this strategy is profitable.`,
+  const outOfSampleStart = Date.parse(split.outOfSample.from);
+  const signalTimeByEntryTime = new Map(
+    candles.slice(1).map((bar, index) => [bar.time, candles[index]!.time]),
+  );
+  const outOfSampleEvidence = trades.filter((trade) => {
+    const signalTime = signalTimeByEntryTime.get(trade.entryTime);
+    return (
+      trade.exitTime >= outOfSampleStart &&
+      signalTime !== undefined &&
+      signalTime >= outOfSampleStart
     );
-  } else if (splitMetrics.outOfSample.netPnl <= 0) {
+  });
+  const evidenceMetrics = computeMetrics(
+    outOfSampleEvidence,
+    splitMetrics.outOfSample.startingEquity,
+  );
+  const verdict = classifyVerdict(evidenceMetrics);
+
+  const excludedFromEvidence = splitMetrics.outOfSample.trades - outOfSampleEvidence.length;
+  if (excludedFromEvidence > 0) {
+    warnings.push(
+      `${excludedFromEvidence} trade(s) closed out of sample but were signaled earlier and are excluded from the out-of-sample verdict.`,
+    );
+  }
+  if (evidenceMetrics.trades < MIN_OUT_OF_SAMPLE_TRADES) {
+    warnings.push(
+      `Out-of-sample evidence is thin (${evidenceMetrics.trades} trades, need at least ${MIN_OUT_OF_SAMPLE_TRADES}). Do not claim this strategy is profitable.`,
+    );
+  } else if (evidenceMetrics.netPnl <= 0) {
     warnings.push(
       'Out-of-sample net P&L is not positive. In-sample profits do not establish an edge.',
     );
@@ -411,6 +436,7 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
 
   return {
     id,
+    engineVersion: BACKTEST_ENGINE_VERSION,
     accountingVersion: ACCOUNTING_VERSION,
     inputHash,
     createdAt: now().toISOString(),
@@ -439,11 +465,11 @@ function buildSplitMetrics(
   const developmentEnd = Date.parse(split.development.to);
   const validationEnd = Date.parse(split.validation.to);
 
-  const developmentTrades = trades.filter((trade) => trade.entryTime < developmentEnd);
+  const developmentTrades = trades.filter((trade) => trade.exitTime < developmentEnd);
   const validationTrades = trades.filter(
-    (trade) => trade.entryTime >= developmentEnd && trade.entryTime < validationEnd,
+    (trade) => trade.exitTime >= developmentEnd && trade.exitTime < validationEnd,
   );
-  const outOfSampleTrades = trades.filter((trade) => trade.entryTime >= validationEnd);
+  const outOfSampleTrades = trades.filter((trade) => trade.exitTime >= validationEnd);
 
   const development = computeMetrics(
     developmentTrades,

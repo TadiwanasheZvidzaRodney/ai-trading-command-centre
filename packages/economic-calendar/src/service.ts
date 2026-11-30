@@ -31,11 +31,7 @@ export interface CalendarQuery {
 
 function weekWindow(now: Date): { start: Date; end: Date } {
   const start = new Date(
-    Date.UTC(
-      now.getUTCFullYear(),
-      now.getUTCMonth(),
-      now.getUTCDate() - now.getUTCDay(),
-    ),
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - now.getUTCDay()),
   );
   return { start, end: new Date(start.getTime() + 7 * DAY_MS) };
 }
@@ -115,11 +111,21 @@ export class CalendarService {
         const scheduled = Date.parse(event.scheduledAt);
         return scheduled >= start.getTime() && scheduled < end.getTime();
       });
-      this.health.recordSuccess(
-        PROVIDER_ID,
-        result.latencyMs,
-        `Current-week calendar fetched; ${events.length} relevant event(s).`,
-      );
+      const error =
+        parsed.skipped > 0
+          ? `Calendar feed incomplete: ${parsed.skipped} row(s) could not be classified; event-risk coverage is unavailable.`
+          : events.length === 0
+            ? 'Calendar feed has no supported events; current-week coverage cannot be verified.'
+            : null;
+      if (error) {
+        this.health.recordFailure(PROVIDER_ID, new Error(error));
+      } else {
+        this.health.recordSuccess(
+          PROVIDER_ID,
+          result.latencyMs,
+          `Current-week calendar fetched; ${events.length} relevant event(s).`,
+        );
+      }
 
       const feed: CalendarFeed = {
         events,
@@ -129,14 +135,19 @@ export class CalendarService {
         fetchedAt,
         cached: false,
         skippedCount: parsed.skipped,
-        error: null,
+        error,
         notes: [
           'Unofficial community mirror of Forex Factory data.',
           'Current week only; no actual values are provided.',
           'Verify high-impact events against the primary statistical agency before trading.',
+          ...(error
+            ? [
+                'Calendar event-risk coverage is unavailable until the feed passes integrity checks.',
+              ]
+            : []),
         ],
       };
-      await this.persist(events);
+      if (!error) await this.persist(events);
       this.cache.set('feed', feed, this.ttlMs, this.now().getTime());
       return feed;
     } catch (error) {

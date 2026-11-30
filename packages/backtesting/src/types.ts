@@ -65,6 +65,7 @@ export interface BacktestSplit {
 
 export interface BacktestRun extends Omit<BacktestResult, 'split'> {
   id: string;
+  engineVersion: number;
   strategy: { id: string; name: string };
   candleCount: number;
   split: BacktestSplit;

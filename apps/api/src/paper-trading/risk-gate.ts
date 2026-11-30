@@ -191,7 +191,7 @@ export function evaluateRisk(input: RiskGateInput): RiskGateResult {
   }
 
   // 4. Event blackout.
-  if (input.eventDataAvailable === false) {
+  if (input.eventDataAvailable !== true) {
     reject(
       'EVENT_DATA_UNAVAILABLE',
       'High-impact event risk is unavailable; new exposure is blocked.',
@@ -206,7 +206,7 @@ export function evaluateRisk(input: RiskGateInput): RiskGateResult {
       pass('OK', `Next high-impact event is ${input.nextHighImpactMinutes} minute(s) away`);
     }
   } else {
-    warnings.push('High-impact event data is unavailable; blackout could not be verified.');
+    pass('OK', 'No known upcoming high-impact event; calendar risk checks passed');
   }
 
   if (input.valuationAvailable === false) {

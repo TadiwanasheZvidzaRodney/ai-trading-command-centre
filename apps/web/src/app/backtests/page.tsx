@@ -44,13 +44,13 @@ const VERDICT_COPY: Record<BacktestVerdict, { label: string; tone: string; detai
     label: 'Positive out-of-sample result',
     tone: 'ok',
     detail:
-      'Net out-of-sample P&L is positive. This is evidence, not a guarantee; forward-test before risking capital.',
+      'Net P&L from qualifying out-of-sample signals is positive. This is evidence, not a guarantee; forward-test before risking capital.',
   },
   'out-of-sample-not-profitable': {
     label: 'Not profitable out-of-sample',
     tone: 'error',
     detail:
-      'Net out-of-sample P&L is not positive. Do not trade this configuration on the strength of in-sample results.',
+      'Net P&L from qualifying out-of-sample signals is not positive. Do not trade this configuration on the strength of in-sample results.',
   },
 };
 

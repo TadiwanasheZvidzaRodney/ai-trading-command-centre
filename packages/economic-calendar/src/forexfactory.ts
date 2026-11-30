@@ -1,12 +1,9 @@
-import {
-  stableHash,
-  type CalendarEvent,
-  type Impact,
-  type InstrumentSymbol,
-} from '@atc/shared';
+import { stableHash, type CalendarEvent, type Impact, type InstrumentSymbol } from '@atc/shared';
 import { CALENDAR_PAGE_URL } from './types';
 
 const SUPPORTED_CURRENCIES = new Set(['USD', 'EUR', 'GBP']);
+// These recognized currencies have no direct mapping under the supported-instrument policy.
+const UNSUPPORTED_CURRENCIES = new Set(['AUD', 'CAD', 'CHF', 'CNY', 'JPY', 'NZD']);
 
 const CURRENCY_INSTRUMENTS: Record<string, InstrumentSymbol[]> = {
   USD: ['XAU/USD', 'EUR/USD', 'GBP/USD'],
@@ -41,7 +38,7 @@ function normaliseImpact(value: unknown): Impact {
 /**
  * Parse the Forex Factory community JSON mirror. Only USD, EUR and GBP events
  * are kept because those are the currencies behind the supported instruments.
- * Rows without a title, supported currency or parseable date are skipped.
+ * Unrecognized currency values and malformed relevant rows count as skips.
  */
 export function parseForexFactory(payload: unknown, fetchedAt: string): ParsedCalendar {
   if (!Array.isArray(payload)) {
@@ -57,14 +54,16 @@ export function parseForexFactory(payload: unknown, fetchedAt: string): ParsedCa
       continue;
     }
     const record = row as Record<string, unknown>;
-    const title = text(record.title);
     const currency = text(record.country)?.toUpperCase();
-    const rawDate = text(record.date);
-    if (!title || !currency || !rawDate) {
+    if (currency && UNSUPPORTED_CURRENCIES.has(currency)) continue;
+    if (!currency || !SUPPORTED_CURRENCIES.has(currency)) {
       skipped += 1;
       continue;
     }
-    if (!SUPPORTED_CURRENCIES.has(currency)) {
+
+    const title = text(record.title);
+    const rawDate = text(record.date);
+    if (!title || !rawDate) {
       skipped += 1;
       continue;
     }
@@ -76,6 +75,7 @@ export function parseForexFactory(payload: unknown, fetchedAt: string): ParsedCa
 
     const scheduledAt = new Date(parsed).toISOString();
     const impact = normaliseImpact(record.impact);
+    if (impact === 'unknown') skipped += 1;
     const externalId = stableHash(`${title}|${currency}|${scheduledAt}|${impact}`);
     events.push({
       id: `cal_${externalId}`,

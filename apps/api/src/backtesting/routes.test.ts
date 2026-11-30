@@ -178,6 +178,7 @@ describe('backtest API', () => {
     const body = response.json().data;
     expect(body.runId).toMatch(/^run_/);
     expect(body.inputHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(body.engineVersion).toBe(2);
     expect(body.strategy.id).toBe('ema-trend');
     expect(body.candleCount).toBe(91);
     expect(body.split.development.from).toBe('2026-01-01T00:00:00.000Z');
@@ -207,6 +208,27 @@ describe('backtest API', () => {
     expect(second.json().data.inputHash).toBe(first.json().data.inputHash);
     expect(second.json().data.id).toBe(first.json().data.id);
     expect(second.json().data.runId).not.toBe(first.json().data.runId);
+  });
+
+  it('does not present older split verdicts as reliable without rewriting stored runs', async () => {
+    const { app, database } = await makeServer();
+    const created = await app.inject({ method: 'POST', url: '/api/v1/backtests', payload: request });
+    expect(created.statusCode).toBe(201);
+    const { engineVersion: _engineVersion, ...original } = created.json().data;
+    const run = {
+      ...original,
+      verdict: 'out-of-sample-profitable',
+      warnings: [],
+    };
+    database.collection('backtest_runs').docs[0] = run;
+
+    const detail = await app.inject({ method: 'GET', url: `/api/v1/backtests/${run.runId}` });
+    const list = await app.inject({ method: 'GET', url: '/api/v1/backtests' });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json().data.verdict).toBe('insufficient-evidence');
+    expect(detail.json().data.warnings.join(' ')).toContain('rerun');
+    expect(list.json().data.runs[0].verdict).toBe('insufficient-evidence');
+    expect(database.collection('backtest_runs').docs[0]).toEqual(run);
   });
 
   it('rejects unknown strategies', async () => {

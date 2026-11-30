@@ -221,9 +221,39 @@ function setQuote(marketData: MarketDataService, bid: number, ask: number): void
   vi.mocked(marketData.getQuotes).mockImplementation(fakeMarketData({ bid, ask }).getQuotes);
 }
 
-function fakeCalendar(): CalendarService {
+function fakeCalendar(now: () => Date = () => new Date()): CalendarService {
+  const at = now();
+  const weekStart = new Date(
+    Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate() - at.getUTCDay()),
+  );
+  const weekEnd = new Date(weekStart.getTime() + 7 * 86_400_000);
   return {
-    getCalendar: vi.fn(async () => ({ events: [] })),
+    getCalendar: vi.fn(async () => ({
+      events: [
+        {
+          id: 'test-calendar-event',
+          externalId: 'test-calendar-event',
+          title: 'Test low-impact event',
+          currency: 'USD',
+          country: 'USD',
+          impact: 'low',
+          scheduledAt: new Date(weekStart.getTime() + 86_400_000).toISOString(),
+          forecast: null,
+          previous: null,
+          actual: null,
+          source: 'test',
+          fetchedAt: at.toISOString(),
+          instruments: [],
+        },
+      ],
+      weekStart: weekStart.toISOString(),
+      weekEnd: weekEnd.toISOString(),
+      fetchedAt: at.toISOString(),
+      cached: false,
+      skippedCount: 0,
+      error: null,
+      notes: [],
+    })),
   } as unknown as CalendarService;
 }
 
@@ -302,7 +332,7 @@ describe('accounting parity across paper services and backtests', () => {
             PAPER_MAX_DAILY_LOSS_PCT: '20',
           }),
           marketData: fakeMarketData(prices, now),
-          calendar: fakeCalendar(),
+          calendar: fakeCalendar(now),
           now,
         });
         const created = await service.createOrder({
@@ -454,7 +484,7 @@ describe('accounting parity across paper services and backtests', () => {
       db: db.db,
       env: createEnv({ ...baseEnv, PAPER_RISK_PER_TRADE_PCT: '2' }),
       marketData: fakeMarketData(prices, () => time),
-      calendar: fakeCalendar(),
+      calendar: fakeCalendar(() => time),
       now: () => time,
     });
     const created = await service.createOrder({

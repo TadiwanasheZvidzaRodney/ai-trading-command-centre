@@ -15,6 +15,7 @@ const base: RiskGateInput = {
   openOrders: [],
   spreadPips: 1,
   nextHighImpactMinutes: 120,
+  eventDataAvailable: true,
   killSwitch: { enabled: false },
   riskConfig: DEFAULT_RISK_CONFIG,
 };
@@ -56,10 +57,19 @@ describe('evaluateRisk', () => {
     expect(result.code).toBe('EVENT_BLACKOUT');
   });
 
-  it('warns rather than crashing when event data is unavailable', () => {
+  it('reports no known upcoming event without claiming verified completeness', () => {
     const result = evaluateRisk({ ...base, nextHighImpactMinutes: null });
     expect(result.approved).toBe(true);
-    expect(result.warnings.join(' ')).toContain('blackout could not be verified');
+    expect(result.code).toBeNull();
+    expect(result.checks.map((check) => check.detail)).toContain(
+      'No known upcoming high-impact event; calendar risk checks passed',
+    );
+  });
+
+  it('fails closed when event data availability is omitted', () => {
+    const result = evaluateRisk({ ...base, eventDataAvailable: undefined });
+    expect(result.approved).toBe(false);
+    expect(result.code).toBe('EVENT_DATA_UNAVAILABLE');
   });
 
   it('rejects correlated same-direction exposure', () => {

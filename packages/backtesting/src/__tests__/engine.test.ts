@@ -205,6 +205,127 @@ describe('backtesting engine', () => {
     expect(result.warnings.join(' ')).toContain('Do not claim this strategy is profitable');
   });
 
+  it('does not credit a cross-boundary trade before it closes', () => {
+    const candles = Array.from({ length: 30 }, (_, index) =>
+      candle(index, {
+        open: index >= 27 ? 101 : 100,
+        close: index >= 27 ? 101 : 100,
+        high: index >= 27 ? 101.1 : 100.1,
+        low: index >= 27 ? 100.9 : 99.9,
+      }),
+    );
+    const result = runBacktest({
+      candles,
+      config: config({ to: new Date(START + 30 * DAY).toISOString(), maxHoldBars: 10 }),
+      strategy: signalAt(16, 'buy', 99, 200),
+    });
+
+    expect(result.trades[0]).toMatchObject({
+      entryTime: START + 17 * DAY,
+      exitTime: START + 27 * DAY,
+      pnl: 100,
+    });
+    expect(result.splitMetrics.development.netPnl).toBe(0);
+    expect(result.splitMetrics.validation.startingEquity).toBe(10_000);
+    expect(result.splitMetrics.outOfSample.startingEquity).toBe(10_000);
+    expect(result.splitMetrics.outOfSample.netPnl).toBe(100);
+    expect(result.splitMetrics.outOfSample.endingEquity).toBe(10_100);
+  });
+
+  it('attributes an exit exactly at a split boundary to the new period', () => {
+    const candles = Array.from({ length: 30 }, (_, index) =>
+      candle(index, {
+        open: index >= 18 ? 101 : 100,
+        close: index >= 18 ? 101 : 100,
+        high: index >= 18 ? 101.1 : 100.1,
+        low: index >= 18 ? 100.9 : 99.9,
+      }),
+    );
+    const result = runBacktest({
+      candles,
+      config: config({ to: new Date(START + 30 * DAY).toISOString() }),
+      strategy: signalAt(16, 'buy', 99, 200),
+    });
+
+    expect(result.trades[0]!.exitTime).toBe(START + 18 * DAY);
+    expect(result.splitMetrics.development.netPnl).toBe(0);
+    expect(result.splitMetrics.validation.startingEquity).toBe(10_000);
+    expect(result.splitMetrics.validation.netPnl).toBe(100);
+    expect(result.splitMetrics.outOfSample.startingEquity).toBe(10_100);
+  });
+
+  it('excludes signals from before the out-of-sample boundary from its verdict', () => {
+    const candles = Array.from({ length: 180 }, (_, index) => {
+      const price = 100 + index * 0.1;
+      return candle(index, { open: price, high: price + 0.01, low: price - 0.01, close: price });
+    });
+    const strategy: BacktestStrategy = {
+      id: 'boundary-signals',
+      name: 'Boundary signals',
+      description: 'Emits a signal just before and nine signals after the split.',
+      warmupBars: 1,
+      evaluate(context) {
+        if (
+          context.index !== 143 &&
+          (context.index < 146 || context.index > 170 || (context.index - 146) % 3 !== 0)
+        ) return null;
+        const price = context.candles[context.index]!.close;
+        return {
+          side: 'buy',
+          referencePrice: price,
+          stop: price - 1,
+          target: price + 20,
+          reason: 'test',
+        };
+      },
+    };
+    const result = runBacktest({
+      candles,
+      config: config({ to: new Date(START + 180 * DAY).toISOString() }),
+      strategy,
+    });
+
+    expect(result.splitMetrics.outOfSample.trades).toBe(10);
+    expect(result.verdict).toBe('insufficient-evidence');
+    expect(result.warnings.join(' ')).toContain('9');
+  });
+
+  it('classifies the verdict using qualifying signals rather than earlier losing trades', () => {
+    const candles = Array.from({ length: 180 }, (_, index) => {
+      const price = index < 145 ? 100 : 99 + (index - 145) * 0.1;
+      return candle(index, { open: price, high: price + 0.01, low: price - 0.01, close: price });
+    });
+    const strategy: BacktestStrategy = {
+      id: 'boundary-loss',
+      name: 'Boundary loss',
+      description: 'Emits one pre-split losing signal and ten profitable out-of-sample signals.',
+      warmupBars: 1,
+      evaluate(context) {
+        if (
+          context.index !== 143 &&
+          (context.index < 146 || context.index > 173 || (context.index - 146) % 3 !== 0)
+        ) return null;
+        const price = context.candles[context.index]!.close;
+        return {
+          side: 'buy',
+          referencePrice: price,
+          stop: price - 1,
+          target: price + 20,
+          reason: 'test',
+        };
+      },
+    };
+    const result = runBacktest({
+      candles,
+      config: config({ to: new Date(START + 180 * DAY).toISOString() }),
+      strategy,
+    });
+
+    expect(result.splitMetrics.outOfSample.trades).toBe(11);
+    expect(result.splitMetrics.outOfSample.netPnl).toBeLessThan(0);
+    expect(result.verdict).toBe('out-of-sample-profitable');
+  });
+
   it('rejects periods with too little history instead of fabricating results', () => {
     const candles = [candle(0), candle(1)];
     const result = runBacktest({

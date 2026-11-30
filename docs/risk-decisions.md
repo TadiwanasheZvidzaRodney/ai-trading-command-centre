@@ -39,6 +39,23 @@ reserved open risk include estimated entry and exit commissions; immediate
 market entry commission is also projected against today's daily-loss limit.
 Price risk and commissions remain distinct in persisted accounting.
 
+The paper event gate reports “no known upcoming high-impact event” only when
+calendar risk checks pass: the current Sunday-start UTC week has a non-empty
+feed without skipped/unclassified rows, matching week boundaries, and the
+24-hour assessment horizon ends before the exclusive week end. An empty feed,
+malformed or unclassified rows, stale-week boundaries, a feed error, or a
+horizon crossing or reaching the week end makes event risk unavailable and
+blocks new/changed exposure. Only the explicitly recognized unsupported calendar
+currencies AUD, CAD, CHF, CNY, JPY and NZD are filtered without counting as
+parser skips; they have no direct mapping under this application's supported
+instrument policy. Missing, malformed and unrecognized currency values count as
+skips. The calendar page surfaces provider/integrity errors.
+
+These checks do not prove the feed complete or an interval event-free: the
+upstream source provides no independent coverage/completeness marker, so a
+valid-looking silently truncated response cannot be detected. The source remains
+an unofficial reference and high-impact events require independent verification.
+
 The position-size preview rounds down to the instrument lot step. Order
 auto-sizing reserves round-trip commissions before selecting a quantity; an
 explicit invalid quantity is rejected rather than rounded into a larger trade.

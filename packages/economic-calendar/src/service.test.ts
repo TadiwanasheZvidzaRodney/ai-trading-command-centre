@@ -71,6 +71,38 @@ describe('CalendarService', () => {
     expect(service.getProviderHealth()[0]?.status).toBe('error');
   });
 
+  it('marks an empty successful response unavailable rather than event-free', async () => {
+    const service = new CalendarService({
+      env: { CALENDAR_POLL_MINUTES: 60 },
+      now,
+      fetch: fakeFetch(() => new Response('[]', { status: 200 })),
+    });
+
+    const feed = await service.getCalendar();
+    expect(feed.events).toHaveLength(0);
+    expect(feed.error).toContain('coverage');
+    expect(service.getProviderHealth()[0]?.status).toBe('error');
+  });
+
+  it('surfaces skipped malformed rows as incomplete feed coverage', async () => {
+    const service = new CalendarService({
+      env: { CALENDAR_POLL_MINUTES: 60 },
+      now,
+      fetch: fakeFetch(
+        () =>
+          new Response(
+            JSON.stringify([...payload, { title: 'Unparseable announcement', country: 'USD' }]),
+            { status: 200 },
+          ),
+      ),
+    });
+
+    const feed = await service.getCalendar();
+    expect(feed.events).toHaveLength(2);
+    expect(feed.skippedCount).toBe(1);
+    expect(feed.error).toContain('incomplete');
+  });
+
   it('caches the feed between requests', async () => {
     let calls = 0;
     const service = new CalendarService({

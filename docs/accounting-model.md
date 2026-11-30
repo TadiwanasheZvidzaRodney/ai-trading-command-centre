@@ -76,6 +76,16 @@ or futures-proxy feed is executable. Both ordinary and end-of-data exits use
 the same settlement function. The accounting version is part of the input hash
 so corrected runs cannot collide with old run identifiers.
 
+Split metrics attribute a closed trade's complete net P&L, including both
+commissions, to the period in which it exits. Their starting and ending equity
+therefore describe a closed-trade curve, not marked equity or exact cash at a
+boundary while a position is open. An out-of-sample verdict counts only trades
+whose signal was generated within the out-of-sample period; earlier signals
+remain in the exit-period metrics but are excluded from the verdict. The engine
+version is included in the input hash. Stored runs made before this correction
+are not rewritten: the API marks their verdict as insufficient evidence and
+asks for a rerun before relying on split metrics.
+
 Existing stored closed trades and backtests are **not rewritten**. Old records
 do not always identify historical exit commission/slippage separately, so an
 automatic "correction" could invent cash flows. Analytics expose `legacyTrades`,

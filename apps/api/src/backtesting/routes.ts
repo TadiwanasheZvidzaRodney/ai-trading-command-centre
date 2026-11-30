@@ -5,7 +5,12 @@ import {
   type BacktestConfig,
 } from '@atc/shared';
 import type { BacktestRun, BacktestStrategy } from '@atc/backtesting';
-import { BUILT_IN_STRATEGIES, getStrategy, runBacktest } from '@atc/backtesting';
+import {
+  BACKTEST_ENGINE_VERSION,
+  BUILT_IN_STRATEGIES,
+  getStrategy,
+  runBacktest,
+} from '@atc/backtesting';
 import type { Db } from 'mongodb';
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
@@ -79,7 +84,8 @@ export async function registerBacktestRoutes(
           config: doc.config,
           strategy: doc.strategy,
           metrics: doc.metrics,
-          verdict: doc.verdict,
+          verdict:
+            doc.engineVersion === BACKTEST_ENGINE_VERSION ? doc.verdict : 'insufficient-evidence',
           candleCount: doc.candleCount,
         })),
         total: docs.length,
@@ -110,7 +116,18 @@ export async function registerBacktestRoutes(
       (await runs.findOne({ runId: request.params.id })) ??
       (await runs.findOne({ id: request.params.id }));
     if (!doc) throw new AppError(404, 'NOT_FOUND', 'Backtest run not found');
-    return { status: 'ok', data: doc, timestamp: nowIso() };
+    const data =
+      doc.engineVersion === BACKTEST_ENGINE_VERSION
+        ? doc
+        : {
+            ...doc,
+            verdict: 'insufficient-evidence',
+            warnings: [
+              'This run uses an older backtest engine; rerun it before relying on split metrics or its verdict.',
+              ...(Array.isArray(doc.warnings) ? doc.warnings : []),
+            ],
+          };
+    return { status: 'ok', data, timestamp: nowIso() };
   });
 
   app.post<{ Body: unknown }>('/api/v1/backtests', async (request, reply) => {
