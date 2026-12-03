@@ -103,6 +103,36 @@ describe('CalendarService', () => {
     expect(feed.error).toContain('incomplete');
   });
 
+  it('fails closed on unknown event impact instead of presenting the cached week as complete', async () => {
+    const service = new CalendarService({
+      env: { CALENDAR_POLL_MINUTES: 60 },
+      now,
+      fetch: fakeFetch(
+        () =>
+          new Response(
+            JSON.stringify([
+              ...payload,
+              {
+                title: 'Unclassified USD release',
+                country: 'USD',
+                date: '2026-10-30T14:00:00Z',
+                impact: 'new-provider-label',
+              },
+            ]),
+            { status: 200 },
+          ),
+      ),
+    });
+
+    const feed = await service.getCalendar();
+
+    expect(feed.events.find((event) => event.title === 'Unclassified USD release')?.impact).toBe(
+      'unknown',
+    );
+    expect(feed.skippedCount).toBe(1);
+    expect(feed.error).toContain('incomplete');
+  });
+
   it('caches the feed between requests', async () => {
     let calls = 0;
     const service = new CalendarService({
@@ -119,6 +149,29 @@ describe('CalendarService', () => {
     const second = await service.getCalendar();
     expect(second.cached).toBe(true);
     expect(calls).toBe(1);
+  });
+
+  it('marks cached calendar coverage stale after the event-risk freshness limit', async () => {
+    let time = Date.parse('2026-10-29T12:00:00.000Z');
+    let calls = 0;
+    const service = new CalendarService({
+      env: { CALENDAR_POLL_MINUTES: 120 },
+      now: () => new Date(time),
+      fetch: fakeFetch(() => {
+        calls += 1;
+        return new Response(JSON.stringify(payload), { status: 200 });
+      }),
+    });
+
+    expect((await service.getCalendar()).error).toBeNull();
+    time += 61 * 60_000;
+    const stale = await service.getCalendar();
+
+    expect(stale.cached).toBe(true);
+    expect(stale.error).toContain('stale');
+    expect(stale.notes.join(' ')).toContain('60 minute');
+    expect(calls).toBe(1);
+    expect(service.getProviderHealth()[0]?.status).toBe('error');
   });
 
   it.each(['120', 'Thu, 29 Oct 2026 12:02:00 GMT'])(

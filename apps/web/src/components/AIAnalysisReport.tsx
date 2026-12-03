@@ -1,7 +1,7 @@
 'use client';
 
 import type { CopilotAnalysisResponse } from '@/lib/hooks';
-import { AlertTriangle, Zap } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 
 function parseMarkdown(md: string): string {
   // Simple markdown to HTML converter - safe for display
@@ -41,9 +41,21 @@ export function AIAnalysisReport({
   inferenceTimeMs: number;
 }) {
   const generatedTime = new Date(report.generated_at);
+  const strength = report.evidence.evidence_strength;
+  const sources = report.evidence.source_status;
 
   return (
     <div className="report-container card">
+      {(!sources || sources.news === 'unavailable' || sources.calendar === 'unavailable') && (
+        <div className="banner warning" role="status">
+          <AlertTriangle size={16} aria-hidden="true" />
+          <span>
+            {!sources ? 'News and calendar source status unavailable for this report.'
+              : `Limited report: ${sources.news === 'unavailable' ? 'News unavailable or incomplete. ' : ''}${sources.calendar === 'unavailable' ? 'Calendar unavailable or incomplete.' : ''}`}
+            {' '}Missing context limits the evidence; this does not clear event risk.
+          </span>
+        </div>
+      )}
       {fallback && (
         <div className="banner warning" role="status">
           <AlertTriangle size={16} />
@@ -52,6 +64,22 @@ export function AIAnalysisReport({
       )}
 
       <div className="card-body">
+        <section aria-labelledby="evidence-strength-heading">
+          <h3 id="evidence-strength-heading">Evidence strength</h3>
+          <p>{strength ? <><strong>{strength.level}</strong> · Direction: <strong>{strength.direction}</strong> · Rubric v{strength.version}</> : 'Evidence strength unavailable for this report.'}</p>
+          <p>This rating is not a win probability or guarantee of profit.</p>
+          {sources && <p>News: {sources.news} · Calendar: {sources.calendar}</p>}
+          {strength && (
+            <>
+              {([['Supporting', strength.supporting], ['Conflicting', strength.conflicting], ['Limitations', strength.limitations]] as const).map(([label, items]) => (
+                <div key={label}>
+                  <h4>{label}</h4>
+                  {items.length ? <ul>{items.map((item, index) => <li key={index}>{item}</li>)}</ul> : <p>None recorded.</p>}
+                </div>
+              ))}
+            </>
+          )}
+        </section>
         <div className="report-header">
           <div className="header-row">
             <span className="label">Generated:</span>

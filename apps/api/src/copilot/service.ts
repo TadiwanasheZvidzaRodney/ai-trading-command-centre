@@ -8,8 +8,11 @@ import type { CalendarService } from '@atc/economic-calendar';
 import type { MarketDataService } from '@atc/market-data';
 import type { NewsService } from '@atc/news';
 import {
-  PAPER_QUOTE_MAX_AGE_SECONDS, quoteSchema,
-  type CandleSnapshot, type InstrumentSymbol, type Quote,
+  PAPER_QUOTE_MAX_AGE_SECONDS,
+  quoteSchema,
+  type CandleSnapshot,
+  type InstrumentSymbol,
+  type Quote,
 } from '@atc/shared';
 import {
   TechnicalAnalysisService,
@@ -133,6 +136,77 @@ function quoteEvidence(quote: Quote): Evidence['quote'] {
   };
 }
 
+function evidenceStrength(
+  snapshot: CandleSnapshot,
+  quote: Quote,
+  trend: Evidence['structure']['trend'],
+  indicators: NonNullable<Evidence['indicator_values']>,
+  calendar: 'available' | 'unavailable',
+  news: 'available' | 'unavailable',
+  hasEvents: boolean,
+  hasNewsThemes: boolean,
+): NonNullable<Evidence['evidence_strength']> {
+  const supporting: string[] = [];
+  const conflicting: string[] = [];
+  const limitations = [
+    'Evidence strength is not a probability, forecast accuracy measure, or guarantee of profit.',
+    'Indicators share the same candle history; different provider names do not prove independent underlying data.',
+    'Calendar events and news themes are context, not independent confirmation of market direction.',
+    'Independent directional corroboration is not verified; high evidence strength is unavailable.',
+  ];
+  const sma20 = indicators.sma_20;
+  const sma50 = indicators.sma_50;
+  const close = snapshot.series.candles.at(-1)?.close;
+  let direction: 'bullish' | 'bearish' | 'neutral' = 'neutral';
+  if (typeof sma20 !== 'number' || typeof sma50 !== 'number' || close === undefined) {
+    limitations.push(
+      'Trend assessment requires the latest close and both 20- and 50-period simple moving averages.',
+    );
+  } else if (trend === 'uptrend' && sma20 > sma50 && close > sma20) {
+    direction = 'bullish';
+    supporting.push(
+      'The trend is up, the 20-period average is above the 50-period average, and the latest close is above the 20-period average.',
+    );
+  } else if (trend === 'downtrend' && sma20 < sma50 && close < sma20) {
+    direction = 'bearish';
+    supporting.push(
+      'The trend is down, the 20-period average is below the 50-period average, and the latest close is below the 20-period average.',
+    );
+  } else {
+    conflicting.push(
+      `Market structure is ${trend}.`,
+      sma20 > sma50
+        ? 'The 20-period average is above the 50-period average.'
+        : sma20 < sma50
+          ? 'The 20-period average is below the 50-period average.'
+          : 'The 20-period and 50-period averages are equal.',
+      close > sma20
+        ? 'The latest close is above the 20-period average.'
+        : close < sma20
+          ? 'The latest close is below the 20-period average.'
+          : 'The latest close equals the 20-period average.',
+    );
+  }
+
+  if (calendar === 'unavailable')
+    limitations.push('Economic calendar is unavailable or incomplete.');
+  if (news === 'unavailable') limitations.push('News is unavailable or incomplete.');
+  if (snapshot.series.candles.length < snapshot.requestedLookback)
+    limitations.push('Fewer closed candles than requested are available.');
+  if (quote.provider.id === snapshot.series.provider.id)
+    limitations.push('Quote and candle data have the same provider identifier.');
+  if (!hasEvents) limitations.push('No upcoming relevant calendar events are included.');
+  if (!hasNewsThemes) limitations.push('No relevant news themes are included.');
+
+  const limited =
+    calendar === 'unavailable' ||
+    news === 'unavailable' ||
+    snapshot.series.candles.length < snapshot.requestedLookback ||
+    quote.provider.id === snapshot.series.provider.id;
+  const level = limited || direction === 'neutral' ? 'low' : 'medium';
+  return { version: 1, level, direction, supporting, conflicting, limitations };
+}
+
 export class CopilotAnalysisService implements AIAnalysisService {
   private readonly engine: CopilotEngine;
   private readonly store: CopilotAnalysisStore | undefined;
@@ -156,16 +230,19 @@ export class CopilotAnalysisService implements AIAnalysisService {
     this.store = options.store;
     this.logger = options.logger;
     this.now = options.now ?? (() => new Date());
-    const technical = options.technical ?? new TechnicalAnalysisService({
+    const technical =
+      options.technical ??
+      new TechnicalAnalysisService({
         warn: (context: Record<string, unknown>, message: string) =>
           options.logger?.warn?.(context, message),
         error: (context: Record<string, unknown>, message: string) =>
           options.logger?.error?.(context, message),
       });
-    this.snapshots = options.snapshots ?? new AnalysisSnapshotService(this.marketData, technical, this.now);
+    this.snapshots =
+      options.snapshots ?? new AnalysisSnapshotService(this.marketData, technical, this.now);
   }
 
-  async analyze(query: unknown): Promise<AnalysisReport> {
+  async analyze(query: unknown): Promise<AnalysisReport & { candle_snapshot: CandleSnapshot }> {
     const request = analyzeRequestSchema.parse(query);
     const { evidence, snapshot } = await this.buildEvidence(request);
 
@@ -213,7 +290,7 @@ export class CopilotAnalysisService implements AIAnalysisService {
       }
     }
 
-    return report;
+    return { ...report, candle_snapshot: snapshot };
   }
 
   async getHistory(query: unknown): Promise<unknown[]> {
@@ -276,12 +353,21 @@ export class CopilotAnalysisService implements AIAnalysisService {
     this.lastSuccessAt = report.generated_at;
   }
 
-  private async buildEvidence(request: AnalyzeRequest): Promise<{ evidence: Evidence; snapshot: CandleSnapshot }> {
+  private async buildEvidence(
+    request: AnalyzeRequest,
+  ): Promise<{ evidence: Evidence; snapshot: CandleSnapshot }> {
     const { snapshot, analysis } = await this.snapshots.get(
-      request.instrument, request.timeframe, request.lookback);
-    if (!snapshot.decisionReady) throw new AppError(503, 'DATA_NOT_DECISION_READY',
-      'Copilot requires fresh, direct, gap-free closed candle history. No model was called.',
-      { snapshotId: snapshot.id, limitations: snapshot.limitations });
+      request.instrument,
+      request.timeframe,
+      request.lookback,
+    );
+    if (!snapshot.decisionReady)
+      throw new AppError(
+        503,
+        'DATA_NOT_DECISION_READY',
+        'Copilot requires fresh, direct, gap-free closed candle history. No model was called.',
+        { snapshotId: snapshot.id, limitations: snapshot.limitations },
+      );
     const candles = snapshot.series.candles;
 
     let quote: Quote;
@@ -289,10 +375,18 @@ export class CopilotAnalysisService implements AIAnalysisService {
       quote = quoteSchema.parse(await this.marketData.getQuote(request.instrument));
       const at = this.now().getTime();
       const age = (at - Date.parse(quote.observedAt)) / 1000;
-      if (quote.instrument !== request.instrument || quote.stale || age > PAPER_QUOTE_MAX_AGE_SECONDS ||
-          age < -5 || Date.parse(quote.fetchedAt) > at + 5000 || quote.proxy ||
-          quote.quality === 'proxy' || quote.quality === 'delayed' ||
-          quote.provider.quality === 'proxy' || quote.provider.quality === 'delayed') {
+      if (
+        quote.instrument !== request.instrument ||
+        quote.stale ||
+        age > PAPER_QUOTE_MAX_AGE_SECONDS ||
+        age < -5 ||
+        Date.parse(quote.fetchedAt) > at + 5000 ||
+        quote.proxy ||
+        quote.quality === 'proxy' ||
+        quote.quality === 'delayed' ||
+        quote.provider.quality === 'proxy' ||
+        quote.provider.quality === 'delayed'
+      ) {
         throw new Error('Quote is stale, future-dated, mismatched, delayed or proxy data');
       }
       quote = { ...quote, ageSeconds: Math.max(0, Math.floor(age)) };
@@ -318,39 +412,62 @@ export class CopilotAnalysisService implements AIAnalysisService {
       const value = values.at(-1);
       if (typeof value === 'number' && Number.isFinite(value)) indicatorValues[name] = value;
       else if (value && typeof value === 'object') {
-        indicatorValues[name] = Object.fromEntries(Object.entries(value).filter(([, v]) =>
-          v === null || typeof v === 'number' && Number.isFinite(v)));
+        indicatorValues[name] = Object.fromEntries(
+          Object.entries(value).filter(
+            ([, v]) => v === null || (typeof v === 'number' && Number.isFinite(v)),
+          ),
+        );
       }
     }
-    return { snapshot, evidence: {
-      instrument: request.instrument,
-      timeframe: request.timeframe,
-      lookback: request.lookback,
-      candle_count: candles.length,
-      latest_candle_time: new Date(latest.time).toISOString(),
-      indicators_used: usedIndicators(analysis.indicators as unknown as Record<string, unknown>),
-      patterns_detected: mapPatterns(analysis.patterns),
-      quote: quoteEvidence(quote),
-      structure: {
-        trend: trendLabel(analysis.structure.trend.direction),
-        trend_strength: Math.min(1, Math.max(0, analysis.structure.trend.strength / 100)),
-        resistance_levels: mapLevels(analysis.structure.resistance_levels),
-        support_levels: mapLevels(analysis.structure.support_levels),
+    const trend = trendLabel(analysis.structure.trend.direction);
+    return {
+      snapshot,
+      evidence: {
+        instrument: request.instrument,
+        timeframe: request.timeframe,
+        lookback: request.lookback,
+        candle_count: candles.length,
+        latest_candle_time: new Date(latest.time).toISOString(),
+        indicators_used: usedIndicators(analysis.indicators as unknown as Record<string, unknown>),
+        patterns_detected: mapPatterns(analysis.patterns),
+        quote: quoteEvidence(quote),
+        structure: {
+          trend,
+          trend_strength: Math.min(1, Math.max(0, analysis.structure.trend.strength / 100)),
+          resistance_levels: mapLevels(analysis.structure.resistance_levels),
+          support_levels: mapLevels(analysis.structure.support_levels),
+        },
+        macro_events: macroEvents.values,
+        recent_news_themes: recentNewsThemes.values,
+        source_status: { calendar: macroEvents.status, news: recentNewsThemes.status },
+        indicator_values: indicatorValues,
+        evidence_strength: evidenceStrength(
+          snapshot,
+          quote,
+          trend,
+          indicatorValues,
+          macroEvents.status,
+          recentNewsThemes.status,
+          macroEvents.values.length > 0,
+          recentNewsThemes.values.length > 0,
+        ),
+        snapshot: {
+          id: snapshot.id,
+          input_hash: snapshot.inputHash,
+          as_of: snapshot.asOf,
+          provider: snapshot.series.provider.id,
+          quality: snapshot.series.quality,
+          proxy: snapshot.series.proxy,
+          closed_only: true,
+          limitations: snapshot.limitations,
+        },
       },
-      macro_events: macroEvents.values,
-      recent_news_themes: recentNewsThemes.values,
-      source_status: { calendar: macroEvents.status, news: recentNewsThemes.status },
-      indicator_values: indicatorValues,
-      snapshot: {
-        id: snapshot.id, input_hash: snapshot.inputHash, as_of: snapshot.asOf,
-        provider: snapshot.series.provider.id, quality: snapshot.series.quality,
-        proxy: snapshot.series.proxy, closed_only: true, limitations: snapshot.limitations,
-      },
-    } };
+    };
   }
 
   private async loadMacroEvents(instrument: InstrumentSymbol): Promise<{
-    values: Evidence['macro_events']; status: 'available' | 'unavailable';
+    values: Evidence['macro_events'];
+    status: 'available' | 'unavailable';
   }> {
     const now = this.now();
     const from = now.toISOString();
@@ -387,7 +504,8 @@ export class CopilotAnalysisService implements AIAnalysisService {
   }
 
   private async loadNewsThemes(instrument: InstrumentSymbol): Promise<{
-    values: string[]; status: 'available' | 'unavailable';
+    values: string[];
+    status: 'available' | 'unavailable';
   }> {
     try {
       const feed = await this.news.getNews({ instrument, limit: 8 });

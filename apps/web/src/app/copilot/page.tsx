@@ -1,12 +1,16 @@
 'use client';
 
-import type { InstrumentSymbol, Timeframe } from '@atc/shared';
+import { INSTRUMENTS, type InstrumentSymbol, type Timeframe } from '@atc/shared';
 import { AlertTriangle } from 'lucide-react';
 import { useState } from 'react';
 import { AIAnalysisReport } from '@/components/AIAnalysisReport';
 import { CopilotSetup } from '@/components/CopilotSetup';
+import { PriceChart } from '@/components/PriceChart';
+import { ScenarioEvaluation } from '@/components/ScenarioEvaluation';
 import { TradeIdeasHighlight } from '@/components/TradeIdeasHighlight';
-import { useCopilotAnalysis, useCopilotHistory } from '@/lib/hooks';
+import { PrivateCopilot } from '@/components/private-library/PrivateCopilot';
+import { SavedReportHistory } from '@/components/private-library/SavedReportHistory';
+import { useCopilotAnalysis } from '@/lib/hooks';
 
 export default function CopilotPage() {
   const [instrument, setInstrument] = useState<InstrumentSymbol>('EUR/USD');
@@ -14,7 +18,6 @@ export default function CopilotPage() {
   const [lookback, setLookback] = useState(200);
 
   const analysis = useCopilotAnalysis(instrument, timeframe, lookback);
-  const history = useCopilotHistory(instrument, timeframe, 5);
 
   return (
     <div className="page">
@@ -36,7 +39,7 @@ export default function CopilotPage() {
 
       <div className="workspace">
         {/* Sidebar */}
-        <aside className="sidebar">
+        <aside className="workspace-sidebar">
           <CopilotSetup
             instrument={instrument}
             setInstrument={setInstrument}
@@ -51,8 +54,9 @@ export default function CopilotPage() {
 
         {/* Main Area */}
         <div className="workspace-main">
+          <PrivateCopilot instrument={instrument} />
           {analysis.error && (
-            <div className="banner error">
+            <div className="banner error" role="alert">
               <AlertTriangle size={16} />
               <span>{analysis.error.message || 'Failed to generate analysis'}</span>
               <button onClick={() => analysis.generate()} className="btn-link">
@@ -76,6 +80,31 @@ export default function CopilotPage() {
                 fallbackReason={analysis.data.fallback_reason}
                 inferenceTimeMs={analysis.data.inference_time_ms}
               />
+
+              <section className="card" aria-labelledby="report-chart-title">
+                <div className="card-header"><h3 id="report-chart-title" className="card-title">Report snapshot chart</h3></div>
+                <div className="card-body snapshot-details">
+                  <p>{analysis.data.evidence.instrument} · {analysis.data.evidence.timeframe}</p>
+                  {analysis.data.evidence.snapshot && (
+                    <>
+                      <p>Snapshot {analysis.data.evidence.snapshot.id}</p>
+                      <p>Provider: {analysis.data.evidence.snapshot.provider} · {analysis.data.evidence.snapshot.quality} · Closed through {analysis.data.evidence.snapshot.as_of}</p>
+                      {analysis.data.evidence.snapshot.limitations.map((note) => <p key={note}>{note}</p>)}
+                    </>
+                  )}
+                  {analysis.isGenerating && !analysis.snapshotError && !analysis.snapshot && <p role="status">Verifying the report snapshot…</p>}
+                  {analysis.snapshotError && <p className="banner warning" role="status">{analysis.snapshotError}</p>}
+                  {analysis.snapshot && (
+                    <PriceChart
+                      key={analysis.snapshot.id}
+                      series={analysis.snapshot.series}
+                      pricePrecision={INSTRUMENTS[analysis.snapshot.series.instrument].pricePrecision}
+                      tickSize={INSTRUMENTS[analysis.snapshot.series.instrument].tickSize}
+                      captureIdentity={{ id: analysis.snapshot.id, provider: analysis.snapshot.series.provider.id, asOf: analysis.snapshot.asOf }}
+                    />
+                  )}
+                </div>
+              </section>
 
               <TradeIdeasHighlight report={analysis.data} />
 
@@ -167,34 +196,19 @@ export default function CopilotPage() {
                 </div>
               </div>
 
-              {history.data && history.data.reports.length > 0 && (
-                <div className="history-panel card">
-                  <div className="card-header">
-                    <h3 className="card-title">Recent Analyses</h3>
-                  </div>
-                  <div className="card-body">
-                    <ul className="history-list">
-                      {history.data.reports.map((report, idx) => (
-                        <li key={idx} className="history-item">
-                          <time>{new Date(report.generated_at).toLocaleTimeString()}</time>
-                          <span className="model-badge">{report.model || 'Fallback'}</span>
-                          {report.summary && <p>{report.summary}</p>}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              )}
             </>
           )}
 
-          {!analysis.data && !analysis.isGenerating && (
+          {!analysis.data && !analysis.isGenerating && !analysis.error && (
             <div className="empty-state card">
               <div className="empty-icon">⚡</div>
               <h3 className="card-title">Ready to analyze</h3>
               <p>Select an instrument and timeframe, then click "Generate Analysis" to start.</p>
             </div>
           )}
+
+          <SavedReportHistory key={`${instrument}:${timeframe}`} instrument={instrument} timeframe={timeframe} />
+          <ScenarioEvaluation instrument={instrument} timeframe={timeframe} />
         </div>
       </div>
     </div>

@@ -92,6 +92,13 @@ describe('PromptBuilder', () => {
     expect(prompt).toContain('Trade Setups');
   });
 
+  it('does not ask the model to calculate a risk/reward ratio', () => {
+    const prompt = builder.buildAnalysisPrompt(mockEvidence);
+
+    expect(prompt).not.toContain('Risk/reward ratio');
+    expect(prompt).toContain('Do not calculate risk/reward ratios');
+  });
+
   it('should not exceed token limit', () => {
     const prompt = builder.buildAnalysisPrompt(mockEvidence);
 

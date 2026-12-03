@@ -2,9 +2,13 @@ import type { AuthMode } from './mode.js';
 
 export type { AuthMode };
 
+// Internal, non-JSON proof of the credential generation checked at login.
+export const authGeneration = Symbol('authGeneration');
+
 export interface AuthUser {
   id: string;
   username: string;
+  [authGeneration]?: string;
 }
 
 export interface AuthContext {

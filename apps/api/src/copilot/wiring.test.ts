@@ -21,7 +21,7 @@ const openAiEnv = createEnv({
   AI_PROVIDER: 'openai-compatible',
   AI_BASE_URL: 'http://copilot.test/v1',
   AI_API_KEY: 'test-api-key',
-  AI_MODEL: 'fixture-model',
+  AI_MODEL: 'gpt-4o-mini',
 });
 
 function stubDb(): DatabaseLike {
@@ -45,6 +45,18 @@ function candles() {
 function marketData() {
   return {
     getProviderHealth: () => [],
+    getProviderReadiness: () => {
+      const state = {
+        category: 'market-data', status: 'degraded', selected: true, configured: true,
+        hasSuccessfulData: false, quality: 'reference', lastSuccessAt: null,
+        lastErrorAt: null, lastError: null, latencyMs: null,
+        message: 'Configured; awaiting the first live sample.',
+      };
+      return {
+        quote: { ...state, providerId: 'fixture', displayName: 'Fixture' },
+        candle: { ...state, providerId: 'fixture-candles', displayName: 'Fixture candles' },
+      };
+    },
     getQuote: async () => ({
       instrument: 'EUR/USD',
       bid: 1.0878,
@@ -117,8 +129,10 @@ describe('normal API startup', () => {
         expect(completionCall).toBeDefined();
         const requestOptions = completionCall?.[1] as { body?: unknown } | undefined;
         const requestBody = JSON.parse(String(requestOptions?.body)) as {
+          model: string;
           messages: Array<{ content: string }>;
         };
+        expect(requestBody.model).toBe('gpt-4o-mini');
         const prompt = requestBody.messages[0]?.content ?? '';
         expect(prompt).toContain('"instrument": "EUR/USD"');
         expect(prompt).toContain('"mid": 1.0879');

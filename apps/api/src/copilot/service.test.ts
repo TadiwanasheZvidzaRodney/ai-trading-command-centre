@@ -1,7 +1,13 @@
 import type { CalendarService } from '@atc/economic-calendar';
 import type { MarketDataService } from '@atc/market-data';
 import type { NewsService } from '@atc/news';
-import { TIMEFRAME_MS, type Candle, type InstrumentSymbol, type Quote, type Timeframe } from '@atc/shared';
+import {
+  TIMEFRAME_MS,
+  type Candle,
+  type InstrumentSymbol,
+  type Quote,
+  type Timeframe,
+} from '@atc/shared';
 import type { TechnicalAnalysisService, TechnicalIndicators } from '@atc/technical-analysis';
 import { describe, expect, it, vi } from 'vitest';
 import { AppError } from '../errors.js';
@@ -158,20 +164,27 @@ function fixtures(
       },
       getCandles: async (instrument: InstrumentSymbol, timeframe: Timeframe) => {
         const values = overrides.candleResult ?? candles(80, TIMEFRAME_MS[timeframe]);
-        return { series: {
-          instrument, timeframe, candles: values,
-          provider: {
-            id: 'fixture-candles',
-            displayName: 'Fixture candles',
+        return {
+          series: {
+            instrument,
+            timeframe,
+            candles: values,
+            provider: {
+              id: 'fixture-candles',
+              displayName: 'Fixture candles',
+              quality: overrides.candleProxy ? 'proxy' : 'reference',
+            },
             quality: overrides.candleProxy ? 'proxy' : 'reference',
+            proxy: overrides.candleProxy ?? false,
+            fetchedAt: NOW.toISOString(),
+            from: new Date(values[0]?.time ?? NOW.getTime()).toISOString(),
+            to: new Date(values.at(-1)?.time ?? NOW.getTime()).toISOString(),
+            gaps: [],
+            duplicatesRemoved: 0,
+            notes: [],
           },
-          quality: overrides.candleProxy ? 'proxy' : 'reference',
-          proxy: overrides.candleProxy ?? false,
-          fetchedAt: NOW.toISOString(),
-          from: new Date(values[0]?.time ?? NOW.getTime()).toISOString(),
-          to: new Date(values.at(-1)?.time ?? NOW.getTime()).toISOString(),
-          gaps: [], duplicatesRemoved: 0, notes: [],
-        }, cached: false };
+          cached: false,
+        };
       },
     } as unknown as MarketDataService,
     calendar: {
@@ -322,6 +335,16 @@ describe('CopilotAnalysisService', () => {
     expect(store.documents[0]?.report.input_hash).toBe(report.input_hash);
   });
 
+  it('returns the exact analyzed closed-candle snapshot with the report', async () => {
+    const report = await service(fixtures()).analyze(request);
+
+    expect(report.candle_snapshot).toMatchObject({
+      id: report.evidence.snapshot?.id,
+      inputHash: report.evidence.snapshot?.input_hash,
+      series: { candles: candles() },
+    });
+  });
+
   it('reports facts-only health when no model is configured', async () => {
     const health = await service(fixtures()).healthCheck();
     expect(health.status).toBe('ok');
@@ -349,7 +372,9 @@ describe('CopilotAnalysisService', () => {
     vi.stubGlobal('fetch', fetchMock);
     try {
       await expect(
-        service(fixtures({ candleProxy: true }), { provider: 'openai-compatible' }).analyze(request),
+        service(fixtures({ candleProxy: true }), { provider: 'openai-compatible' }).analyze(
+          request,
+        ),
       ).rejects.toMatchObject({
         code: 'DATA_NOT_DECISION_READY',
         statusCode: 503,
@@ -368,6 +393,86 @@ describe('CopilotAnalysisService', () => {
     const report = await service(fake).analyze(request);
     expect(report.evidence.macro_events).toEqual([]);
     expect(report.evidence.recent_news_themes).toEqual([]);
+  });
+
+  it('caps aligned evidence at medium when directional corroboration is unverified', async () => {
+    const report = await service(fixtures()).analyze(request);
+
+    expect(report.evidence.evidence_strength).toMatchObject({
+      version: 1,
+      level: 'medium',
+      direction: 'bullish',
+    });
+  });
+
+  it('caps evidence strength when calendar or news is unavailable', async () => {
+    const report = await service(fixtures({ calendarResult: new Error('calendar down') })).analyze(
+      request,
+    );
+
+    expect(report.evidence.evidence_strength).toMatchObject({
+      level: 'low',
+      direction: 'bullish',
+    });
+    expect(report.evidence.source_status?.calendar).toBe('unavailable');
+  });
+
+  it('caps evidence strength for fewer closed candles than requested', async () => {
+    const report = await service(fixtures({ candleResult: candles(70) })).analyze(request);
+
+    expect(report.evidence.evidence_strength?.level).toBe('low');
+    expect(report.evidence.evidence_strength?.limitations).toContain(
+      'Fewer closed candles than requested are available.',
+    );
+  });
+
+  it('shows neutral, low-strength evidence when trend and averages conflict', async () => {
+    const fake = fixtures();
+    const conflicted = indicators();
+    conflicted.indicators.sma_20 = [null, 1.06];
+    fake.technical.analyze = async () => conflicted;
+    const report = await service(fake).analyze(request);
+
+    expect(report.evidence.evidence_strength).toMatchObject({
+      level: 'low',
+      direction: 'neutral',
+    });
+    expect(report.evidence.evidence_strength?.conflicting).toContain(
+      'The 20-period average is below the 50-period average.',
+    );
+    expect(report.evidence.evidence_strength?.conflicting).toContain(
+      'Market structure is uptrend.',
+    );
+  });
+
+  it('identifies bearish alignment when the latest close and averages agree with a downtrend', async () => {
+    const fake = fixtures();
+    const bearish = indicators();
+    bearish.structure.trend.direction = 'down';
+    bearish.indicators.sma_20 = [null, 1.09];
+    bearish.indicators.sma_50 = [null, 1.1];
+    fake.technical.analyze = async () => bearish;
+
+    const report = await service(fake).analyze(request);
+    expect(report.evidence.evidence_strength).toMatchObject({
+      level: 'medium',
+      direction: 'bearish',
+    });
+  });
+
+  it('does not treat one provider as independent corroboration', async () => {
+    const report = await service(
+      fixtures({
+        quoteResult: quote({
+          provider: { id: 'fixture-candles', displayName: 'Fixture', quality: 'reference' },
+        }),
+      }),
+    ).analyze(request);
+
+    expect(report.evidence.evidence_strength).toMatchObject({
+      level: 'low',
+      direction: 'bullish',
+    });
   });
 
   it('returns persisted history for the requested instrument and timeframe', async () => {

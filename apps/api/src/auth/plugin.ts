@@ -10,11 +10,69 @@ import {
   isMutatingMethod,
   isPublicRoute,
 } from './types.js';
+import type { AuthContext } from './types.js';
 
 function safeEqual(a: string, b: string): boolean {
   const left = Buffer.from(a);
   const right = Buffer.from(b);
   return left.length === right.length && timingSafeEqual(left, right);
+}
+
+export async function registerPrivateAccess(
+  app: FastifyInstance,
+  options: {
+    origin: string;
+    port: number;
+    resolveSession(token: string): Promise<AuthContext | null>;
+  },
+): Promise<void> {
+  app.decorateRequest('auth', null);
+  app.addHook('onRequest', async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    const forwarded = Object.keys(request.headers).some((name) =>
+      name === 'forwarded' || name === 'x-real-ip' || name.startsWith('x-forwarded-'));
+    if (
+      request.raw.socket.remoteAddress !== '127.0.0.1' ||
+      request.headers.host !== `localhost:${options.port}` ||
+      request.headers.origin !== options.origin ||
+      forwarded
+    ) {
+      return reply.code(403).send({ error: { code: 'PRIVATE_ACCESS_DENIED', message: 'Private access denied' } });
+    }
+
+    reply.header('access-control-allow-origin', options.origin);
+    reply.header('access-control-allow-credentials', 'true');
+    reply.header('vary', 'Origin');
+    if (request.method === 'OPTIONS') {
+      reply.header('access-control-allow-methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+      reply.header(
+        'access-control-allow-headers',
+        'Content-Type, X-CSRF-Token, X-Knowledge-Name, X-Knowledge-Type, X-Knowledge-Consent',
+      );
+      return reply.code(204).send();
+    }
+
+    const token = request.cookies?.[SESSION_COOKIE];
+    try {
+      request.auth = token ? await options.resolveSession(token) : null;
+    } catch {
+      return reply.code(503).send({
+        error: { code: 'SESSION_UNAVAILABLE', message: 'Session validation is unavailable' },
+      });
+    }
+    if (!request.auth || request.auth.mode !== 'session') {
+      return reply.code(401).send({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } });
+    }
+
+    if (isMutatingMethod(request.method)) {
+      const csrfCookie = request.cookies?.[CSRF_COOKIE];
+      const csrfHeader = request.headers[CSRF_HEADER];
+      if (typeof csrfHeader !== 'string' || !csrfCookie || !safeEqual(csrfCookie, csrfHeader)) {
+        return reply.code(403).send({ error: { code: 'CSRF_INVALID', message: 'Missing or invalid CSRF token' } });
+      }
+    }
+  });
+  app.options('/*', async (_request, reply) => reply.code(204).send());
 }
 
 export async function registerAuth(

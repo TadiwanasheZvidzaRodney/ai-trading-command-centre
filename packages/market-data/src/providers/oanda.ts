@@ -87,7 +87,7 @@ function throwIfError(data: { errorMessage?: string; errorCode?: string }): void
   if (data.errorMessage || data.errorCode) {
     throw new ProviderResponseError(
       'oanda',
-      `OANDA error: ${data.errorMessage ?? data.errorCode ?? 'unknown error'}`,
+      'OANDA returned an error response',
     );
   }
 }

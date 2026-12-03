@@ -1,0 +1,134 @@
+.panel,
+.document {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.historyEntry {
+  min-width: 0;
+  width: 100%;
+}
+
+.historyEntry dd {
+  margin: 0;
+}
+
+.document {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.document textarea {
+  min-height: 9rem;
+  width: 100%;
+  resize: vertical;
+}
+
+.reviewFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.reviewFields > label {
+  min-width: 0;
+}
+
+.panel input {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.actions > * {
+  max-width: 100%;
+}
+
+.checkbox {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.checkbox input {
+  flex: none;
+  margin-top: 4px;
+}
+
+.hint {
+  color: var(--text-muted);
+}
+
+.hint:empty {
+  margin: 0;
+}
+
+.uploadList,
+.citations {
+  display: grid;
+  gap: 8px;
+  padding-inline-start: 1.5rem;
+}
+
+.citations blockquote {
+  margin: 6px 0 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--border);
+  white-space: pre-wrap;
+}
+
+.searchForm,
+.reviewFields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+.dialog {
+  box-sizing: border-box;
+  width: min(30rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  padding: 20px;
+  overflow: auto;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+.panel :focus-visible,
+.dialog :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.panel [aria-disabled='true'],
+.dialog [aria-disabled='true'] {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .searchForm {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .actions > :is(button, a) {
+    width: 100%;
+  }
+}

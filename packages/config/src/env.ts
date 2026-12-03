@@ -75,6 +75,8 @@ export const envSchema = z
       .min(1)
       .max(24 * 30)
       .default(168),
+    PRIVATE_KNOWLEDGE_ENABLED: booleanString('false'),
+    PRIVATE_KNOWLEDGE_PORT: z.coerce.number().int().min(1).max(65_535).default(4001),
 
     DEFAULT_TIMEZONE: z
       .string()
@@ -124,6 +126,65 @@ export const envSchema = z
     PAPER_EVAL_INTERVAL_SECONDS: z.coerce.number().int().min(10).max(3600).default(60),
   })
   .superRefine((env, ctx) => {
+    if (env.PRIVATE_KNOWLEDGE_ENABLED) {
+      if (env.AUTH_MODE !== 'session') {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Private knowledge requires session authentication.',
+          path: ['PRIVATE_KNOWLEDGE_ENABLED'],
+        });
+      }
+      if (env.API_HOST !== '127.0.0.1') {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Private knowledge requires the session API to bind to 127.0.0.1.',
+          path: ['API_HOST'],
+        });
+      }
+      const localHttpOrigin = (value: string): boolean => {
+        try {
+          const url = new URL(value);
+          return url.protocol === 'http:' && url.hostname === 'localhost' &&
+            !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash;
+        } catch {
+          return false;
+        }
+      };
+      if (!localHttpOrigin(env.WEB_URL) || !localHttpOrigin(env.API_URL)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Private knowledge requires localhost HTTP browser and API origins.',
+          path: ['PRIVATE_KNOWLEDGE_ENABLED'],
+        });
+      }
+      if (localHttpOrigin(env.WEB_URL)) {
+        const webPort = Number(new URL(env.WEB_URL).port || '80');
+        if (env.PRIVATE_KNOWLEDGE_PORT === (env.PORT ?? env.API_PORT) ||
+            env.PRIVATE_KNOWLEDGE_PORT === webPort) {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'Private knowledge must use a separate listener port from the API and browser.',
+            path: ['PRIVATE_KNOWLEDGE_PORT'],
+          });
+        }
+      }
+      if (localHttpOrigin(env.API_URL) &&
+          Number(new URL(env.API_URL).port || '80') !== (env.PORT ?? env.API_PORT)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Private knowledge requires API_URL to use the session listener port.',
+          path: ['API_URL'],
+        });
+      }
+      if (env.NODE_ENV === 'production') {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Private knowledge is only supported in local development.',
+          path: ['PRIVATE_KNOWLEDGE_ENABLED'],
+        });
+      }
+    }
+
     if (env.NODE_ENV === 'production') {
       if (env.AUTH_MODE !== 'session') {
         ctx.addIssue({

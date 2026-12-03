@@ -95,7 +95,7 @@ function providerError(data: { status?: string; code?: number | string; message?
   if (data.status === 'error' || data.code !== undefined) {
     throw new ProviderResponseError(
       'twelvedata',
-      `Twelve Data error: ${data.message ?? String(data.code ?? 'unknown error')}`,
+      'Twelve Data returned an error response',
     );
   }
 }

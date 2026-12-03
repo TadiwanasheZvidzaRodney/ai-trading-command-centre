@@ -4,6 +4,8 @@ import {
   MarketDataUnavailableError,
   ProviderRequestError,
 } from './errors.js';
+import oandaPricing from './fixtures/oanda-pricing-xauusd.json';
+import twelveDataCandles from './fixtures/twelvedata-candles-xauusd.json';
 import { createCandleSeries, createQuote } from './normalize.js';
 import { MarketDataService } from './service.js';
 import type {
@@ -152,6 +154,40 @@ function setup() {
 }
 
 describe('market data service', () => {
+  it('uses OANDA practice quotes and Twelve Data candles independently', async () => {
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.hostname === 'api-fxpractice.oanda.com' && url.pathname.endsWith('/pricing')) {
+        return Response.json(oandaPricing);
+      }
+      if (url.hostname === 'api.twelvedata.com' && url.pathname === '/time_series') {
+        return Response.json(twelveDataCandles);
+      }
+      throw new Error('Unexpected mocked provider request');
+    };
+    const service = new MarketDataService({
+      env: {
+        ...env,
+        MARKET_DATA_QUOTE_PROVIDER: 'oanda',
+        MARKET_DATA_CANDLE_PROVIDER: 'twelvedata',
+        MARKET_DATA_OANDA_API_TOKEN: 'test-token',
+        MARKET_DATA_OANDA_ACCOUNT_ID: 'test-account',
+        MARKET_DATA_TWELVE_DATA_API_KEY: 'test-key',
+      },
+      fetch: fetchImpl,
+      now: () => new Date('2026-10-27T12:00:00.000Z'),
+    });
+
+    const quote = await service.getQuote('XAU/USD');
+    const { series } = await service.getCandles('XAU/USD', '1d', 100);
+
+    expect(quote.provider.id).toBe('oanda');
+    expect(quote.bid).toBe(4014.494);
+    expect(series.provider.id).toBe('twelvedata');
+    expect(series.proxy).toBe(false);
+    expect(series.candles).toHaveLength(3);
+  });
+
   it('fetches quotes, sorts them and persists them', async () => {
     const { service, quoteProvider, store } = setup();
     const batch = await service.getQuotes(['GBP/USD', 'XAU/USD', 'EUR/USD']);

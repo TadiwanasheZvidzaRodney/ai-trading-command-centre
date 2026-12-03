@@ -1,12 +1,20 @@
 # Provider Evaluation
 
-**Evaluation date:** 2026-10-27
+**Historical endpoint observations:** 2026-10-27
+**Scoped review date:** 2026-12-02
 **Budget:** $0
 **Instruments:** XAU/USD, EUR/USD, GBP/USD
 
 This document records what was actually verified from this development environment, what
 is documented by providers, and what remains unverified. It is deliberately conservative:
 a source is not "trading-grade" just because it responds to HTTP.
+
+On 2026-12-02, a separate local credentialed check obtained OANDA practice quotes and
+200 Twelve Data hourly candles for each of the three instruments, and one EUR/USD
+analysis used `gpt-4o-mini` without fallback. These are point-in-time observations,
+not proof of continuous access, data licensing, absence of delay, or profitability.
+The calendar reported two unclassified `ALL` rows, so event-risk coverage remained
+unavailable; a subsequent direct feed request returned HTTP 429.
 
 ## 1. Requirements
 
@@ -25,12 +33,12 @@ A market-data provider must supply:
 | --- | --- | --- | --- | --- | --- |
 | Swissquote public feed | Quotes for all three, bid/ask | None | Free | **Verified working** | Reference (undocumented public feed) |
 | Yahoo Finance chart | OHLCV for EUR/USD, GBP/USD, `GC=F` gold futures | None | Free | **Verified working** | Reference; `GC=F` is a proxy for XAU/USD |
-| Twelve Data | Direct XAU/USD and FX candles/quotes | API key | Free tier | Adapter implemented; **not verified without key** | Intended production upgrade |
-| OANDA practice | Direct XAU/USD/FX pricing and candles | Token + account | Free practice | Adapter implemented; **not verified without account** | Intended production upgrade |
-| Forex Factory community JSON | Economic calendar (current week) | None | Free | **Verified working** | Reference; unofficial mirror |
-| FXStreet RSS | News | None | Free | **Verified working** | Reference |
-| MarketWatch RSS | News | None | Free | **Verified working** | Reference |
-| ECB / Fed / BoE / BBC RSS | Official/primary news | None | Free | **Verified working** | Primary/reference |
+| Twelve Data | Direct XAU/USD and FX candles/quotes | API key | Free tier | Hourly candles observed for all three on 2026-12-02 | Reference; delay and licensing unverified |
+| OANDA practice | Direct XAU/USD/FX pricing and candles | Token + account | Free practice | Practice quotes observed for all three on 2026-12-02 | Reference; not an execution connection |
+| Forex Factory community JSON | Economic calendar (current week) | None | No cost observed in historical checks | Incomplete classification and subsequent 429 observed on 2026-12-02 | Reference; unofficial mirror; completeness unverified |
+| FXStreet RSS | News | None | No cost observed in historical checks | Historically observed; **not re-verified here** | Reference; terms not reviewed |
+| MarketWatch RSS | News | None | No cost observed in historical checks | Historically observed; **not re-verified here** | Reference; terms not reviewed |
+| ECB / Fed / BoE / BBC RSS | Official/primary news | None | No cost observed in historical checks | Historically observed; **not re-verified here** | Primary/reference; terms not reviewed |
 | Ollama | Local LLM narrative | None | Free (local compute) | Not installed here | Optional |
 | Gemini API | LLM narrative | API key | Free tier | Adapter implemented; **not verified without key** | Optional |
 
@@ -94,7 +102,9 @@ Documented free tier (verify current terms before relying on it):
 - REST API with `time_series` and `quote` endpoints.
 - Supports forex and metals symbols such as `XAU/USD`.
 - Free tier historically limited to ~800 API credits/day and ~8 requests/minute.
-- Requires an API key; no key is configured here, so no live response was verified.
+- Requires an API key. A local check returned 200 hourly candles for each supported
+  instrument on 2026-12-02; other intervals, ongoing freshness and licensing remain
+  unverified.
 
 Adapter behaviour without a key: `not_configured`; no fallback to fabricated data.
 
@@ -107,7 +117,8 @@ Documented practice environment:
 - Pricing: `/v3/accounts/{accountId}/pricing?instruments=XAU_USD,EUR_USD,GBP_USD`
 - Requires a free practice account, personal access token and account id.
 - Free demo account; no real funds required.
-- Not verified here because no account exists.
+- A local practice account returned quotes for all three instruments on 2026-12-02.
+  This does not verify live-account access or trade execution.
 
 Adapter behaviour without credentials: `not_configured`.
 
@@ -127,9 +138,9 @@ Adapter behaviour without credentials: `not_configured`.
 
 ## 4. News sources
 
-Verified RSS feeds:
+RSS feeds previously observed on 2026-10-27 (not re-fetched for this task):
 
-| Source | URL | Observed |
+| Source | URL | Historical observation |
 | --- | --- | --- |
 | FXStreet | `https://www.fxstreet.com/rss/news` | HTTP 200, RSS 2.0 |
 | MarketWatch top stories | `https://feeds.content.dowjones.io/public/rss/mw_topstories` | HTTP 200, RSS |
@@ -137,6 +148,9 @@ Verified RSS feeds:
 | Federal Reserve press | `https://www.federalreserve.gov/feeds/press_all.xml` | HTTP 200, RSS |
 | Bank of England news | `https://www.bankofengland.co.uk/rss/news` | HTTP 200, RSS |
 | BBC Business | `https://feeds.bbci.co.uk/news/business/rss.xml` | HTTP 200, RSS |
+
+This historical HTTP observation is not a current access check or a rights determination.
+In particular, no RSS feed or provider terms page was fetched during this task.
 
 Rules:
 
@@ -146,9 +160,61 @@ Rules:
 - A sentiment/relevance score is not a price prediction.
 - Review each publisher's terms before public deployment.
 
+### 4.1 Bank of England RSS and CFTC Commitments of Traders
+
+Neither source was added to configuration or code during this evaluation.
+
+- **Bank of England RSS:** the existing feed URL was recorded as responding in the
+  2026-10-27 historical check, but access was not re-tested and official RSS reuse,
+  redistribution, attribution and caching terms were not verified. Do not treat that
+  old observation as current permission or availability.
+- **CFTC Commitments of Traders (COT):** this is a possible source of aggregate
+  positioning context, not individual bank or trader positions. COT reports are
+  published weekly with a delay, so they must not be presented as current or
+  institution-specific positioning. The official access method, current data
+  availability, reuse/redistribution rights, update schedule, revisions and quota
+  expectations were not verified in this task.
+
+The earlier scoped source review did not request current provider feeds, credentialed
+endpoints or private data; the separate local check above did request configured feeds
+and credentialed endpoints.
+Before either source can be evaluated for implementation, verify its official terms
+and data-access documentation, then record the exact permitted use, source URL,
+publication time versus observation/report date, polling limit and age label. Until
+then, neither is an approved source and no inferred consensus or private positions
+may be shown.
+
+### 4.2 Polling, caching and age
+
+- News normal reads use the configured in-process TTL (`NEWS_POLL_MINUTES`, default
+  15 minutes; configuration permits 1–1440 minutes). Concurrent refresh calls share
+  one request per configured feed. A news response older than 15 minutes is marked
+  stale/unavailable to consumers even if a longer cache TTL was configured. A stale
+  read does not trigger an extra provider request; a deliberate `force` refresh does
+  bypass the normal cache TTL. RSS 429 responses are not retried immediately;
+  `Retry-After` is honored with a minimum 60-second cooldown and error cache.
+- Calendar normal reads use the configured in-process TTL (`CALENDAR_POLL_MINUTES`,
+  default 60 minutes; configuration permits 1–1440 minutes). Calendar responses older
+  than 60 minutes are marked stale and event-risk coverage fails closed, even if a
+  longer cache TTL was configured. A stale read does not trigger extra polling.
+  Concurrent calendar refreshes coalesce, and a 429 honors `Retry-After` with a
+  minimum cooldown. Deliberate forced refreshes can bypass the normal cache TTL, but
+  not an active rate-limit cooldown.
+- These are local cache/freshness policies, **not provider-granted quotas or freshness
+  guarantees**. RSS publisher and community-calendar terms, access limits and
+  redistribution rights remain unverified. Before deployment, confirm allowed
+  polling, caching, display and redistribution for each configured source. Outside an
+  active 429 cooldown, deliberate forced refresh calls can bypass the configured TTL;
+  no provider-terms-based rate limit is enforced on sequential manual force calls, so
+  keep them bounded operationally until terms and limits are confirmed.
+- Cached responses preserve their original `fetchedAt` and `cached` flag. Source
+  `ok` status describes the last fetch, not the age of a cached result. Consumers
+  must check the feed-level `error` and timestamp, not infer current coverage from a
+  prior successful source status.
+
 ## 5. Economic calendar
 
-Verified:
+Historical endpoint observation (2026-10-27):
 
 ```
 GET https://nfs.faireconomy.media/ff_calendar_thisweek.json
@@ -171,6 +237,12 @@ Caveats:
   Cooldowns and request coalescing are in-process and reset on API restart; they
   do not guarantee access if the provider continues to deny requests. The feed
   stays unavailable, and paper-risk checks fail closed, until a fresh fetch succeeds.
+- A successful parse only confirms the rows received could be classified; it does not
+  prove the upstream community feed contains every relevant event. The 2026-12-02
+  fetch contained two rows with currency `ALL`; their event-risk relevance remains
+  unclassified, and the next direct request received HTTP 429. Existing event-risk checks reject
+  detected malformed/unknown rows, empty feeds and stale feeds, but a syntactically
+  valid partial upstream response remains indistinguishable from a complete response.
 
 ## 6. AI providers
 
@@ -185,15 +257,17 @@ schema-validated and never has order authority.
 
 ## 7. Recommendation
 
-1. **Ship the free reference tier now** for development and personal research:
-   Swissquote quotes + Yahoo candles + RSS news + community calendar.
+1. Keep the existing reference sources limited to local evaluation until current access
+   and reuse terms are reviewed; historical HTTP success alone does not clear a source
+   for deployment.
 2. **Label every limitation** (gold proxy, delayed/reference tier, current-week calendar,
    unofficial feeds).
 3. **Add Twelve Data or OANDA practice** as the first paid/account upgrade for direct
    XAU/USD history and intraday candles.
 4. **Do not describe any of these sources as trading-grade** until a provider with
    documented SLA, licensing and verified instrument coverage is in place.
-5. **Re-check terms, limits and endpoints** before public deployment or any live use.
+5. **Re-check terms, limits, completeness and endpoints** before public deployment or
+   any live use. BoE RSS and CFTC COT remain unevaluated and are not configured.
 
 ## 8. Verification log
 
@@ -209,3 +283,7 @@ schema-validated and never has order authority.
 | 2026-10-27 | TradingView calendar | 403 |
 | 2026-10-27 | Twelve Data / OANDA | Not tested (no credentials) |
 | 2026-10-27 | Ollama | Not installed |
+| 2026-12-02 | BoE RSS / CFTC COT access and terms | Not re-verified; no feeds or credentials used; not added |
+| 2026-12-02 | OANDA practice quotes and Twelve Data hourly candles | Responses received for all three supported instruments; terms and delay not verified |
+| 2026-12-02 | OpenAI-compatible Copilot | One EUR/USD analysis used the configured model without fallback |
+| 2026-12-02 | Forex Factory community calendar | Two `ALL` rows unclassified; next direct request returned 429; event-risk coverage unavailable |

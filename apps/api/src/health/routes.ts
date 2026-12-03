@@ -156,6 +156,7 @@ export async function registerHealthRoutes(
 
     return {
       providers,
+      marketDataReadiness: marketData.getProviderReadiness(),
       timestamp: nowIso(),
     };
   });

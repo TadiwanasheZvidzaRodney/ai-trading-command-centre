@@ -9,7 +9,7 @@ import {
   type NewsItem,
   type NewsSourceStatus,
 } from '@atc/shared';
-import { fetchText, type FetchTextOptions } from './fetch';
+import { fetchText, NewsRateLimitError, type FetchTextOptions } from './fetch';
 import { tagNews } from './relevance';
 import { parseFeed } from './rss';
 import {
@@ -23,6 +23,9 @@ import {
 
 const PROVIDER_ID = 'rss';
 const MAX_ITEMS = 200;
+const MAX_NEWS_AGE_MS = 15 * 60_000;
+const MIN_RATE_LIMIT_COOLDOWN_MS = 60_000;
+const MAX_DATE_MS = 8_640_000_000_000_000;
 const DEFAULT_USER_AGENT = 'ATC/0.1 (personal trading research; RSS headlines only)';
 
 export interface NewsQuery {
@@ -38,6 +41,13 @@ function sourceId(feedUrl: string): string {
   } catch {
     return feedUrl;
   }
+}
+
+function rateLimitRetryAt(retryAfter: string | null, now: number): number {
+  const value = retryAfter?.trim() ?? '';
+  const specified = /^\d+$/.test(value) ? now + Number(value) * 1_000 : Date.parse(value);
+  const retryAt = Number.isNaN(specified) ? now : specified;
+  return Math.min(MAX_DATE_MS, Math.max(now + MIN_RATE_LIMIT_COOLDOWN_MS, retryAt));
 }
 
 function toNewsItem(raw: RawNewsItem, fetchedAt: string): NewsItem {
@@ -91,6 +101,8 @@ export class NewsService {
   private readonly logger: NewsLogger | undefined;
   private readonly context: FetchTextOptions;
   private readonly now: () => Date;
+  private refreshInFlight: Promise<NewsFeed> | null = null;
+  private rateLimitUntil = 0;
 
   constructor(options: NewsServiceOptions) {
     this.now = options.now ?? (() => new Date());
@@ -129,7 +141,21 @@ export class NewsService {
     let cached = true;
     if (!feed || query.force) {
       feed = await this.refresh();
-      cached = false;
+      cached = feed.cached;
+    }
+
+    const fetchedAt = Date.parse(feed.fetchedAt);
+    const ageMs = this.now().getTime() - fetchedAt;
+    if (!Number.isFinite(fetchedAt) || ageMs < 0 || ageMs > MAX_NEWS_AGE_MS) {
+      const age =
+        Number.isFinite(ageMs) && ageMs >= 0 ? ` (${Math.ceil(ageMs / 60_000)} minutes old)` : '';
+      const message = `News feed is stale${age}; the 15 minute freshness limit was exceeded.`;
+      this.health.recordFailure(PROVIDER_ID, new Error(message));
+      feed = {
+        ...feed,
+        error: feed.error ?? message,
+        notes: [...feed.notes, message],
+      };
     }
 
     const limit = Math.max(1, Math.min(MAX_ITEMS, query.limit ?? 50));
@@ -143,6 +169,20 @@ export class NewsService {
   }
 
   async refresh(): Promise<NewsFeed> {
+    if (this.refreshInFlight) return this.refreshInFlight;
+    const now = this.now().getTime();
+    const cached = this.cache.get('feed', now);
+    if (now < this.rateLimitUntil && cached) return { ...cached, cached: true };
+    const request = this.refreshFeed();
+    this.refreshInFlight = request;
+    try {
+      return await request;
+    } finally {
+      if (this.refreshInFlight === request) this.refreshInFlight = null;
+    }
+  }
+
+  private async refreshFeed(): Promise<NewsFeed> {
     const fetchedAt = this.now().toISOString();
 
     if (this.feedUrls.length === 0) {
@@ -174,6 +214,7 @@ export class NewsService {
     const rawItems: RawNewsItem[] = [];
     let skippedCount = 0;
     let failures = 0;
+    let rateLimited = false;
     const latencies: number[] = [];
 
     results.forEach((result, index) => {
@@ -198,6 +239,13 @@ export class NewsService {
       failures += 1;
       const message =
         result.reason instanceof Error ? result.reason.message : 'Feed request failed';
+      if (result.reason instanceof NewsRateLimitError) {
+        rateLimited = true;
+        this.rateLimitUntil = Math.max(
+          this.rateLimitUntil,
+          rateLimitRetryAt(result.reason.retryAfter, this.now().getTime()),
+        );
+      }
       sources.push({
         id,
         url: feedUrl,
@@ -224,12 +272,12 @@ export class NewsService {
         new Error(`All ${this.feedUrls.length} RSS feeds failed`),
         averageLatency,
       );
-    } else if (failures > 0) {
-      this.health.recordDegraded(
-        PROVIDER_ID,
-        new Error(`${failures} of ${this.feedUrls.length} RSS feeds failed`),
-        averageLatency,
-      );
+    } else if (failures > 0 || skippedCount > 0) {
+      const degradation = [
+        ...(failures > 0 ? [`${failures} of ${this.feedUrls.length} RSS feeds failed`] : []),
+        ...(skippedCount > 0 ? [`${skippedCount} RSS item(s) could not be parsed`] : []),
+      ];
+      this.health.recordDegraded(PROVIDER_ID, new Error(degradation.join('; ')), averageLatency);
     } else {
       this.health.recordSuccess(
         PROVIDER_ID,
@@ -251,6 +299,28 @@ export class NewsService {
     if (items.length === 0) {
       notes.push('No usable headlines were returned. Nothing was fabricated.');
     }
+    if (rateLimited) {
+      notes.push(
+        `At least one feed was rate limited; refresh is blocked until ${new Date(this.rateLimitUntil).toISOString()}.`,
+      );
+    }
+
+    const errors: string[] = [];
+    if (failures > 0) {
+      errors.push(
+        failures === this.feedUrls.length
+          ? `All ${this.feedUrls.length} RSS feeds failed. No headlines were fabricated.`
+          : `${failures} of ${this.feedUrls.length} RSS feeds failed; remaining results are partial.`,
+      );
+    }
+    if (skippedCount > 0) {
+      errors.push(`${skippedCount} RSS item(s) were skipped; source completeness is not verified.`);
+    }
+    if (rateLimited) {
+      errors.push(
+        `RSS feed returned HTTP 429; refresh is rate limited until ${new Date(this.rateLimitUntil).toISOString()}.`,
+      );
+    }
 
     const feed: NewsFeed = {
       items,
@@ -260,10 +330,7 @@ export class NewsService {
       cached: false,
       duplicatesRemoved: deduped.removed,
       skippedCount,
-      error:
-        failures === this.feedUrls.length
-          ? `All ${this.feedUrls.length} RSS feeds failed. No headlines were fabricated.`
-          : null,
+      error: errors.length > 0 ? errors.join(' ') : null,
       notes,
     };
 
@@ -278,7 +345,9 @@ export class NewsService {
       }
     }
 
-    this.cache.set('feed', feed, this.ttlMs, this.now().getTime());
+    const cachedAt = this.now().getTime();
+    const cooldownMs = Math.max(0, this.rateLimitUntil - cachedAt);
+    this.cache.set('feed', feed, Math.max(this.ttlMs, cooldownMs), cachedAt);
     return feed;
   }
 }

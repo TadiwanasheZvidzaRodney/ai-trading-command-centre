@@ -2,6 +2,7 @@
 
 import { AlertTriangle, Server, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
+import { MarketDataReadiness } from '@/components/MarketDataReadiness';
 import { ProviderTable } from '@/components/ProviderTable';
 import { useAuthStatus, useProviders, useSystemInfo } from '@/lib/hooks';
 
@@ -140,6 +141,12 @@ export default function SettingsPage() {
           </div>
         </section>
       </div>
+
+      <MarketDataReadiness
+        readiness={providers.data?.marketDataReadiness}
+        isLoading={providers.isLoading}
+        hasError={Boolean(providers.error)}
+      />
 
       <section className="card">
         <div className="card-header">

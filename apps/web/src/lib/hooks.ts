@@ -22,6 +22,7 @@ import type { TechnicalIndicators, Structure, PatternDetection } from '@atc/tech
 import { useCallback, useEffect, useState } from 'react';
 import useSWR, { type SWRConfiguration } from 'swr';
 import { api } from './api';
+import { requestCopilotResearch } from './copilotResearch';
 
 export interface HealthResponse {
   status: 'ok' | 'degraded';
@@ -39,7 +40,23 @@ export interface HealthResponse {
 
 export interface ProvidersResponse {
   providers: ProviderHealth[];
+  marketDataReadiness?: MarketDataReadiness;
   timestamp: string;
+}
+
+export interface MarketDataCapabilityReadiness {
+  providerId: string;
+  selected: boolean;
+  configured: boolean;
+  hasSuccessfulData: boolean;
+  status: ProviderHealth['status'];
+  lastSuccessAt: string | null;
+  lastError?: string | null;
+}
+
+export interface MarketDataReadiness {
+  quote?: MarketDataCapabilityReadiness | null;
+  candle?: MarketDataCapabilityReadiness | null;
 }
 
 export interface AuthStatusResponse {
@@ -59,6 +76,7 @@ export interface SystemInfoResponse {
   liveTradingEnabled: boolean;
   timezone: string;
   schedulerEnabled: boolean;
+  privateKnowledge: { configured: boolean; port: number | null };
   providers: {
     quote: string;
     candle: string;
@@ -306,6 +324,7 @@ export interface CopilotAnalysisResponse {
   input_hash: string;
   fallback?: boolean;
   fallback_reason?: string;
+  candle_snapshot?: CandleSnapshot | null;
   evidence: {
     instrument: string;
     timeframe: string;
@@ -330,6 +349,25 @@ export interface CopilotAnalysisResponse {
     };
     macro_events: Array<{ event: string; time: string; impact: string; hours_until: number }>;
     recent_news_themes: string[];
+    snapshot?: {
+      id: string;
+      input_hash: string;
+      as_of: string;
+      provider: string;
+      quality: string;
+      proxy: boolean;
+      closed_only: true;
+      limitations: string[];
+    };
+    source_status?: { calendar: 'available' | 'unavailable'; news: 'available' | 'unavailable' };
+    evidence_strength?: {
+      version: 1;
+      level: 'high' | 'medium' | 'low';
+      direction: 'bullish' | 'bearish' | 'neutral';
+      supporting: string[];
+      conflicting: string[];
+      limitations: string[];
+    };
   };
 }
 
@@ -350,25 +388,29 @@ export function useCopilotAnalysis(
   const [isGenerating, setIsGenerating] = useState(false);
   const [data, setData] = useState<CopilotAnalysisResponse | null>(null);
   const [error, setError] = useState<Error | null>(null);
+  const [snapshot, setSnapshot] = useState<CandleSnapshot | null>(null);
+  const [snapshotError, setSnapshotError] = useState<string | null>(null);
 
   const generate = useCallback(async () => {
     if (!instrument) return;
 
     setIsGenerating(true);
     setError(null);
+    setData(null);
+    setSnapshot(null);
+    setSnapshotError(null);
 
     try {
-      const response = await api.post<CopilotAnalysisResponse>(
-        '/api/v1/copilot/analyze',
-        {
-          instrument,
-          timeframe,
-          lookback,
-          model: 'auto',
-          temperature: 0.7,
-        } as CopilotAnalysisRequest,
-      );
-      setData(response);
+      const result = await requestCopilotResearch({
+        instrument,
+        timeframe,
+        lookback,
+        model: 'auto',
+        temperature: 0.7,
+      });
+      setData(result.report);
+      setSnapshot(result.snapshot);
+      setSnapshotError(result.snapshotError);
     } catch (err) {
       setError(err instanceof Error ? err : new Error(String(err)));
     } finally {
@@ -376,7 +418,7 @@ export function useCopilotAnalysis(
     }
   }, [instrument, timeframe, lookback]);
 
-  return { data, error, isGenerating, generate };
+  return { data, error, isGenerating, generate, snapshot, snapshotError };
 }
 
 export function useCopilotHistory(

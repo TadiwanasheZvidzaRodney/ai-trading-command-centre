@@ -1271,6 +1271,24 @@ td strong {
   overflow: hidden;
 }
 
+.snapshot-details, .snapshot-capture figcaption {
+  overflow-wrap: anywhere;
+}
+
+.snapshot-capture {
+  margin-top: 1rem;
+}
+
+.snapshot-capture figure {
+  margin: 1rem 0 0;
+}
+
+.snapshot-capture img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
 .chart-loading {
   min-height: 300px;
   justify-content: center;
@@ -1881,10 +1899,11 @@ td strong {
   gap: 14px;
 }
 
-.sidebar {
+.workspace-sidebar {
   height: fit-content;
   position: sticky;
   top: 16px;
+  min-width: 0;
 }
 
 .sidebar-card {
@@ -2329,6 +2348,10 @@ td strong {
 @media (max-width: 1024px) {
   .workspace {
     grid-template-columns: 1fr;
+  }
+
+  .workspace-sidebar {
+    position: static;
   }
 
   .sidebar-card {

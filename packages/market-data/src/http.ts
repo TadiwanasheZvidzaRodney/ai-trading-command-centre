@@ -1,4 +1,11 @@
-import { MarketDataError, ProviderRequestError, ProviderResponseError } from './errors.js';
+import {
+  MarketDataError,
+  ProviderRequestError,
+  ProviderResponseError,
+  safeProviderErrorCode,
+  safeProviderErrorMessage,
+  safeProviderHttpStatus,
+} from './errors.js';
 import type { ProviderContext } from './types.js';
 
 export interface FetchJsonOptions {
@@ -21,22 +28,32 @@ function sleep(ms: number): Promise<void> {
 }
 
 function asProviderError(providerId: string, error: unknown): MarketDataError {
-  if (error instanceof MarketDataError) return error;
+  if (error instanceof MarketDataError) {
+    const code = safeProviderErrorCode(error);
+    const message = safeProviderErrorMessage(error);
+    const status = safeProviderHttpStatus(error);
+    const details = { retryable: error.retryable, ...(status === undefined ? {} : { status }) };
+    if (error instanceof ProviderResponseError) {
+      return new ProviderResponseError(providerId, message, details);
+    }
+    if (code === 'PROVIDER_HTTP_ERROR' || code === 'PROVIDER_TIMEOUT' || code === 'PROVIDER_UNAVAILABLE') {
+      return new ProviderRequestError(providerId, code, message, details);
+    }
+    return new MarketDataError(code, message, { providerId, ...details });
+  }
   if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
     return new ProviderRequestError(
       providerId,
       'PROVIDER_TIMEOUT',
       'Provider request timed out',
       { retryable: true },
-      { cause: error },
     );
   }
   return new ProviderRequestError(
     providerId,
     'PROVIDER_UNAVAILABLE',
-    error instanceof Error ? error.message : 'Provider request failed',
+    'Provider request failed',
     { retryable: true },
-    { cause: error },
   );
 }
 
@@ -73,12 +90,11 @@ export async function fetchJson<T>(
 
       if (!response.ok) {
         const retryable = response.status === 429 || response.status >= 500;
-        const body = await response.text().catch(() => '');
-        const detail = body.length > 0 ? `: ${body.slice(0, 300)}` : '';
+        await response.body?.cancel().catch(() => undefined);
         lastError = new ProviderRequestError(
           providerId,
           'PROVIDER_HTTP_ERROR',
-          `Provider returned HTTP ${response.status}${detail}`,
+          `Provider returned HTTP ${response.status}`,
           { status: response.status, retryable },
         );
         if (!retryable) throw lastError;
@@ -87,12 +103,10 @@ export async function fetchJson<T>(
         let data: T;
         try {
           data = JSON.parse(text) as T;
-        } catch (error) {
+        } catch {
           throw new ProviderResponseError(
             providerId,
             'Provider returned invalid JSON',
-            {},
-            { cause: error },
           );
         }
         return { data, latencyMs };

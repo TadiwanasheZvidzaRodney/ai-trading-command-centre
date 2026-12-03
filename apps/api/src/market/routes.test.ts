@@ -98,6 +98,22 @@ function fakeService(overrides: Partial<Record<string, unknown>> = {}): MarketDa
     getQuote: vi.fn(async () => ({ ...quote, cached: false })),
     getCandles: vi.fn(async () => ({ series, cached: false })),
     getProviderMetadata: () => ({ quote: quoteProvider, candle: candleProvider }),
+    getProviderReadiness: () => ({
+      quote: {
+        providerId: quoteProvider.id, displayName: quoteProvider.displayName,
+        category: 'market-data', status: 'ok', selected: true, configured: true,
+        hasSuccessfulData: true, quality: 'reference',
+        lastSuccessAt: '2026-10-27T12:00:01.000Z', lastErrorAt: null,
+        lastError: null, latencyMs: 12, message: 'Last live sample succeeded.',
+      },
+      candle: {
+        providerId: candleProvider.id, displayName: candleProvider.displayName,
+        category: 'market-data', status: 'degraded', selected: true, configured: true,
+        hasSuccessfulData: false, quality: 'reference',
+        lastSuccessAt: null, lastErrorAt: null, lastError: null, latencyMs: null,
+        message: 'Configured; awaiting the first live sample.',
+      },
+    }),
     getProviderHealth: () => [
       {
         providerId: 'swissquote',
@@ -265,6 +281,10 @@ describe('market data API', () => {
     expect(body.providers[0]).toMatchObject({
       providerId: 'swissquote',
       status: 'ok',
+    });
+    expect(body.marketDataReadiness).toMatchObject({
+      quote: { providerId: 'swissquote', selected: true, hasSuccessfulData: true },
+      candle: { providerId: 'yahoo', selected: true, hasSuccessfulData: false },
     });
     expect(body.providers.map((item: { category: string }) => item.category)).toEqual([
       'market-data',

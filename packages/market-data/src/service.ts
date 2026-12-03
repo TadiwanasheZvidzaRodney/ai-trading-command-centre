@@ -8,10 +8,11 @@ import {
 } from '@atc/shared';
 import { TtlCache } from './cache.js';
 import {
-  MarketDataError,
   MarketDataUnavailableError,
   ProviderNotConfiguredError,
   ProviderResponseError,
+  safeProviderErrorCode,
+  safeProviderErrorMessage,
 } from './errors.js';
 import { ProviderHealthTracker } from './health.js';
 import { refreshQuoteAge } from './normalize.js';
@@ -37,14 +38,6 @@ function instrumentOrder(instrument: InstrumentSymbol): number {
   return INSTRUMENT_VALUES.indexOf(instrument);
 }
 
-function errorCode(error: unknown): string {
-  return error instanceof MarketDataError ? error.code : 'PROVIDER_UNAVAILABLE';
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Provider request failed';
-}
-
 function metadata(provider: QuoteProvider | CandleProvider): ProviderMetadata {
   return {
     id: provider.id,
@@ -63,6 +56,8 @@ export class MarketDataService {
     Awaited<ReturnType<CandleProvider['fetchCandles']>>
   >();
   private readonly health: ProviderHealthTracker;
+  private readonly quoteHealth: ProviderHealthTracker;
+  private readonly candleHealth: ProviderHealthTracker;
   private readonly context: ProviderContext;
   private readonly quoteTtlMs: number;
   private readonly candleTtlMs: number;
@@ -87,22 +82,30 @@ export class MarketDataService {
       userAgent: options.userAgent ?? DEFAULT_USER_AGENT,
     };
     this.health = new ProviderHealthTracker({ now: this.now });
-    this.health.register({
+    this.quoteHealth = new ProviderHealthTracker({ now: this.now });
+    this.candleHealth = new ProviderHealthTracker({ now: this.now });
+    const quoteRegistration = {
       providerId: this.quoteProvider.id,
       displayName: this.quoteProvider.displayName,
-      category: 'market-data',
+      category: 'market-data' as const,
+      selected: true,
       configured: this.quoteProvider.configured,
       quality: this.quoteProvider.quality,
       note: this.quoteProvider.note,
-    });
-    this.health.register({
+    };
+    const candleRegistration = {
       providerId: this.candleProvider.id,
       displayName: this.candleProvider.displayName,
-      category: 'market-data',
+      category: 'market-data' as const,
+      selected: true,
       configured: this.candleProvider.configured,
       quality: this.candleProvider.quality,
       note: this.candleProvider.note,
-    });
+    };
+    this.health.register(quoteRegistration);
+    this.health.register(candleRegistration);
+    this.quoteHealth.register(quoteRegistration);
+    this.candleHealth.register(candleRegistration);
   }
 
   getProviderMetadata(): { quote: ProviderMetadata; candle: ProviderMetadata } {
@@ -114,6 +117,13 @@ export class MarketDataService {
 
   getProviderHealth() {
     return this.health.list();
+  }
+
+  getProviderReadiness() {
+    return {
+      quote: this.quoteHealth.get(this.quoteProvider.id)!,
+      candle: this.candleHealth.get(this.candleProvider.id)!,
+    };
   }
 
   async getQuotes(instruments: readonly InstrumentSymbol[]): Promise<QuoteBatch> {
@@ -137,10 +147,9 @@ export class MarketDataService {
         }
 
         if (!this.quoteProvider.configured) {
-          this.health.markNotConfigured(
-            this.quoteProvider.id,
-            `${this.quoteProvider.displayName} is not configured.`,
-          );
+          for (const health of [this.health, this.quoteHealth]) {
+            health.markNotConfigured(this.quoteProvider.id, 'Provider is not configured.');
+          }
           errors.push({
             instrument,
             code: 'PROVIDER_NOT_CONFIGURED',
@@ -165,8 +174,8 @@ export class MarketDataService {
           failures.push({ error, latencyMs: performance.now() - started });
           errors.push({
             instrument,
-            code: errorCode(error),
-            message: errorMessage(error),
+            code: safeProviderErrorCode(error),
+            message: safeProviderErrorMessage(error),
           });
         }
       }),
@@ -174,31 +183,26 @@ export class MarketDataService {
 
     if (fresh.length > 0 || failures.length > 0) {
       const latencyMs = latencies.length > 0 ? Math.max(...latencies) : 0;
-      if (fresh.some((quote) => quote.stale)) {
-        this.health.recordDegraded(this.quoteProvider.id, new Error('Provider returned stale quote data'), latencyMs);
-      } else if (fresh.length > 0 && failures.length === 0) {
-        this.health.recordSuccess(this.quoteProvider.id, latencyMs);
-      } else if (fresh.length > 0) {
-        this.health.recordDegraded(
-          this.quoteProvider.id,
-          failures[0]?.error,
-          latencyMs,
-        );
-      } else {
-        this.health.recordFailure(
-          this.quoteProvider.id,
-          failures[0]?.error,
-          failures[0]?.latencyMs ?? latencyMs,
-        );
+      for (const health of [this.health, this.quoteHealth]) {
+        if (fresh.length > 0) {
+          health.recordSuccess(this.quoteProvider.id, latencyMs);
+          if (failures.length > 0) {
+            health.recordDegraded(this.quoteProvider.id, failures[0]?.error, latencyMs);
+          } else if (quotes.some((quote) => !quote.cached && quote.stale)) {
+            health.recordStaleQuote(this.quoteProvider.id, latencyMs);
+          }
+        } else {
+          health.recordFailure(this.quoteProvider.id, failures[0]?.error, failures[0]?.latencyMs ?? latencyMs);
+        }
       }
     }
 
     if (fresh.length > 0 && this.store) {
       try {
         await this.store.saveQuotes(fresh);
-      } catch (error) {
+      } catch {
         this.logger?.warn(
-          { err: error, providerId: this.quoteProvider.id },
+          { providerId: this.quoteProvider.id },
           'Failed to persist quotes; returning live data without persistence',
         );
       }
@@ -256,10 +260,9 @@ export class MarketDataService {
     }
 
     if (!this.candleProvider.configured) {
-      this.health.markNotConfigured(
-        this.candleProvider.id,
-        `${this.candleProvider.displayName} is not configured.`,
-      );
+      for (const health of [this.health, this.candleHealth]) {
+        health.markNotConfigured(this.candleProvider.id, 'Provider is not configured.');
+      }
       throw new ProviderNotConfiguredError(
         this.candleProvider.id,
         `${this.candleProvider.displayName} is not configured.`,
@@ -278,7 +281,17 @@ export class MarketDataService {
           series.provider.id !== this.candleProvider.id) {
         throw new ProviderResponseError(this.candleProvider.id, 'Candle source/instrument/timeframe mismatch');
       }
-      this.health.recordSuccess(this.candleProvider.id, performance.now() - started);
+      for (const health of [this.health, this.candleHealth]) {
+        if (series.candles.length === 0) {
+          health.recordFailure(
+            this.candleProvider.id,
+            new ProviderResponseError(this.candleProvider.id, 'Provider returned no usable candles'),
+            performance.now() - started,
+          );
+        } else {
+          health.recordSuccess(this.candleProvider.id, performance.now() - started);
+        }
+      }
       this.candleCache.set(
         cacheKey,
         structuredClone(series),
@@ -288,27 +301,25 @@ export class MarketDataService {
       if (this.store) {
         try {
           await this.store.saveCandleSeries(series);
-        } catch (error) {
+        } catch {
           this.logger?.warn(
-            { err: error, providerId: this.candleProvider.id, instrument, timeframe },
+            { providerId: this.candleProvider.id, instrument, timeframe },
             'Failed to persist candles; returning live data without persistence',
           );
         }
       }
       return { series, cached: false };
     } catch (error) {
-      this.health.recordFailure(
-        this.candleProvider.id,
-        error,
-        performance.now() - started,
-      );
+      for (const health of [this.health, this.candleHealth]) {
+        health.recordFailure(this.candleProvider.id, error, performance.now() - started);
+      }
       throw new MarketDataUnavailableError(
-        errorMessage(error),
+        safeProviderErrorMessage(error),
         {
           providerId: this.candleProvider.id,
           instrument,
           timeframe,
-          originalCode: errorCode(error),
+          originalCode: safeProviderErrorCode(error),
         },
       );
     }

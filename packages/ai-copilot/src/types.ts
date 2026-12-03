@@ -23,7 +23,7 @@ export const EvidenceSchema = z.object({
       type: z.string(),
       confidence: z.number().min(0).max(1),
       candle_index: z.number(),
-    })
+    }),
   ),
   quote: z.object({
     bid: z.number().positive().nullable(),
@@ -46,14 +46,14 @@ export const EvidenceSchema = z.object({
         price: z.number().positive(),
         touches: z.number().int().nonnegative(),
         recent_bounce: z.string().optional(),
-      })
+      }),
     ),
     support_levels: z.array(
       z.object({
         price: z.number().positive(),
         touches: z.number().int().nonnegative(),
         recent_bounce: z.string().optional(),
-      })
+      }),
     ),
   }),
   macro_events: z.array(
@@ -62,26 +62,43 @@ export const EvidenceSchema = z.object({
       time: z.string().datetime(),
       impact: z.enum(['high', 'medium', 'low']),
       hours_until: z.number(),
-    })
+    }),
   ),
   recent_news_themes: z.array(z.string()),
-  snapshot: z.object({
-    id: z.string(),
-    input_hash: z.string(),
-    as_of: z.string().datetime(),
-    provider: z.string(),
-    quality: z.string(),
-    proxy: z.boolean(),
-    closed_only: z.literal(true),
-    limitations: z.array(z.string()),
-  }).optional(),
-  indicator_values: z.record(z.string(), z.union([
-    z.number().finite(), z.record(z.string(), z.number().finite().nullable()),
-  ])).optional(),
-  source_status: z.object({
-    calendar: z.enum(['available', 'unavailable']),
-    news: z.enum(['available', 'unavailable']),
-  }).optional(),
+  snapshot: z
+    .object({
+      id: z.string(),
+      input_hash: z.string(),
+      as_of: z.string().datetime(),
+      provider: z.string(),
+      quality: z.string(),
+      proxy: z.boolean(),
+      closed_only: z.literal(true),
+      limitations: z.array(z.string()),
+    })
+    .optional(),
+  indicator_values: z
+    .record(
+      z.string(),
+      z.union([z.number().finite(), z.record(z.string(), z.number().finite().nullable())]),
+    )
+    .optional(),
+  source_status: z
+    .object({
+      calendar: z.enum(['available', 'unavailable']),
+      news: z.enum(['available', 'unavailable']),
+    })
+    .optional(),
+  evidence_strength: z
+    .object({
+      version: z.literal(1),
+      level: z.enum(['high', 'medium', 'low']),
+      direction: z.enum(['bullish', 'bearish', 'neutral']),
+      supporting: z.array(z.string()),
+      conflicting: z.array(z.string()),
+      limitations: z.array(z.string()),
+    })
+    .optional(),
 });
 
 export type Evidence = z.infer<typeof EvidenceSchema>;

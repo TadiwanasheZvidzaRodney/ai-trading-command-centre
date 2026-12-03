@@ -34,9 +34,11 @@ export function CopilotSetup({
       <div className="card-body">
         <div className="stack gap-4">
           <div>
-            <label className="label">Instrument</label>
+            <label className="label" htmlFor="copilot-instrument">Instrument</label>
             <select
+              id="copilot-instrument"
               value={instrument}
+              disabled={isGenerating}
               onChange={(e) => setInstrument(e.target.value as InstrumentSymbol)}
               className="select"
             >
@@ -56,6 +58,8 @@ export function CopilotSetup({
                   key={tf}
                   type="button"
                   className={`segmented-item ${tf === timeframe ? 'active' : ''}`}
+                  disabled={isGenerating}
+                  aria-pressed={tf === timeframe}
                   onClick={() => setTimeframe(tf)}
                 >
                   {tf}
@@ -72,6 +76,8 @@ export function CopilotSetup({
                   key={lb}
                   type="button"
                   className={`segmented-item ${lb === lookback ? 'active' : ''}`}
+                  disabled={isGenerating}
+                  aria-pressed={lb === lookback}
                   onClick={() => setLookback(lb)}
                 >
                   {lb}

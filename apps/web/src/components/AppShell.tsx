@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   LineChart,
   ListChecks,
+  LockKeyhole,
   Menu,
   Newspaper,
   Settings,
@@ -19,8 +20,9 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
-import { useAuthStatus, useHealth } from '@/lib/hooks';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAuthStatus, useHealth, type AuthStatusResponse } from '@/lib/hooks';
+import { api } from '../lib/api';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Overview', icon: LayoutDashboard },
@@ -34,8 +36,50 @@ const NAV_ITEMS = [
   { href: '/journal', label: 'Journal', icon: BookOpen },
   { href: '/backtests', label: 'Backtests', icon: ClipboardList },
   { href: '/tasks', label: 'Tasks', icon: ListChecks },
+  { href: '/knowledge', label: 'Private library', icon: LockKeyhole },
   { href: '/settings', label: 'Settings', icon: Settings },
 ] as const;
+
+export async function signOutSession(
+  navigate: (url: string) => void = (url) => window.location.assign(url),
+): Promise<void> {
+  await api.post('/api/v1/auth/logout');
+  navigate('/login');
+}
+
+export function SessionControls({ auth, pathname }: {
+  auth: AuthStatusResponse | undefined;
+  pathname: string;
+}) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(false);
+  const inFlight = useRef(false);
+  if (!auth || auth.mode !== 'session') return null;
+  if (!auth.authenticated) {
+    return pathname === '/login' ? null : <Link className="btn btn-ghost" href="/login">Sign in</Link>;
+  }
+
+  async function signOut() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setPending(true);
+    setError(false);
+    try {
+      await signOutSession();
+    } catch {
+      setError(true);
+      setPending(false);
+      inFlight.current = false;
+    }
+  }
+
+  return <>
+    <button className="btn btn-ghost" type="button" disabled={pending} onClick={signOut}>
+      {pending ? 'Signing out…' : 'Sign out'}
+    </button>
+    {error ? <span className="error-text" role="alert">Sign-out failed. Try again.</span> : null}
+  </>;
+}
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -193,6 +237,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </span>
             )}
             {auth?.user && <span className="user-chip">{auth.user.username}</span>}
+            <SessionControls auth={auth} pathname={pathname} />
 
             <button
               type="button"

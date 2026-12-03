@@ -18,6 +18,10 @@ export async function registerSystemRoutes(
     liveTradingEnabled: false,
     timezone: env.DEFAULT_TIMEZONE,
     schedulerEnabled: env.ENABLE_SCHEDULER,
+    privateKnowledge: {
+      configured: env.PRIVATE_KNOWLEDGE_ENABLED,
+      port: env.PRIVATE_KNOWLEDGE_ENABLED ? env.PRIVATE_KNOWLEDGE_PORT : null,
+    },
     providers: {
       quote: env.MARKET_DATA_QUOTE_PROVIDER,
       candle: env.MARKET_DATA_CANDLE_PROVIDER,

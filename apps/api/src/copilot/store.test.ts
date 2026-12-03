@@ -68,6 +68,21 @@ describe('MongoCopilotAnalysisStore', () => {
     ]);
   });
 
+  it('loads a bounded recent window for chronological historical evaluation', async () => {
+    const records = [document(), document()];
+    const { store, collection, cursor } = fixture(records);
+    const result = await store.listForEvaluation({
+      instrument: 'EUR/USD',
+      timeframe: '1h',
+      limit: 25,
+    });
+
+    expect(collection.find).toHaveBeenCalledWith({ instrument: 'EUR/USD', timeframe: '1h' });
+    expect(cursor.sort).toHaveBeenCalledWith({ 'report.generated_at': -1 });
+    expect(cursor.limit).toHaveBeenCalledWith(25);
+    expect(result).toEqual(records);
+  });
+
   it('bounds long summaries and provides a fallback for blank reports', async () => {
     const { store } = fixture([document('x'.repeat(250)), document('')]);
     const history = await store.list({ instrument: 'EUR/USD', timeframe: '1h', limit: 5 });

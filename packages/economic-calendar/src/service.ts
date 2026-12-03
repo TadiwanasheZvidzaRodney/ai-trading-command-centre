@@ -19,6 +19,7 @@ import {
 const PROVIDER_ID = 'forexfactory';
 const DEFAULT_USER_AGENT = 'ATC/0.1 (personal trading research; calendar reference only)';
 const DAY_MS = 86_400_000;
+const MAX_CALENDAR_AGE_MS = 60 * 60_000;
 const MIN_RATE_LIMIT_COOLDOWN_MS = 60_000;
 const MAX_DATE_MS = 8_640_000_000_000_000;
 
@@ -95,6 +96,24 @@ export class CalendarService {
       cached = feed.cached;
     }
 
+    const fetchedAt = Date.parse(feed.fetchedAt);
+    const ageMs = this.now().getTime() - fetchedAt;
+    if (!Number.isFinite(fetchedAt) || ageMs < 0 || ageMs > MAX_CALENDAR_AGE_MS) {
+      const age =
+        Number.isFinite(ageMs) && ageMs >= 0 ? ` (${Math.ceil(ageMs / 60_000)} minutes old)` : '';
+      const message = `Calendar feed is stale${age}; the 60 minute event-risk freshness limit was exceeded.`;
+      this.health.recordFailure(PROVIDER_ID, new Error(message));
+      feed = {
+        ...feed,
+        error: feed.error ?? message,
+        notes: [
+          ...feed.notes,
+          message,
+          'Event-risk coverage is unavailable until a fresh calendar response is fetched.',
+        ],
+      };
+    }
+
     const limit = Math.max(1, Math.min(500, query.limit ?? 100));
     const from = query.from ? Date.parse(query.from) : Number.NEGATIVE_INFINITY;
     const to = query.to ? Date.parse(query.to) : Number.POSITIVE_INFINITY;
@@ -165,6 +184,7 @@ export class CalendarService {
         notes: [
           'Unofficial community mirror of Forex Factory data.',
           'Current week only; no actual values are provided.',
+          'A clean parse is not proof of complete source coverage.',
           'Verify high-impact events against the primary statistical agency before trading.',
           ...(error
             ? [

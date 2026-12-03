@@ -60,6 +60,47 @@ The position-size preview rounds down to the instrument lot step. Order
 auto-sizing reserves round-trip commissions before selecting a quantity; an
 explicit invalid quantity is rejected rather than rounded into a larger trade.
 
+## Research evidence strength
+
+The version 1 Copilot label is a descriptive checklist, **not** an estimated
+chance of success, a calibrated forecast, or evidence of profitability. Its
+direction is bullish only when structure is up, SMA-20 is above SMA-50, and the
+latest closed candle is above SMA-20. The inverse gives bearish; missing or
+disagreeing inputs give neutral. Indicators are derived from the same candles,
+not independent votes.
+
+The label is **low** for neutral direction, a failed/incomplete news or calendar
+feed, fewer closed candles than requested, or the same quote and candle provider
+identifier. Otherwise it is **medium**. **High is unavailable** until independent
+directional corroboration can actually be verified. Different identifiers do not
+establish independent underlying data; the presence of an event or theme does not
+establish directional agreement.
+Market-data safety gates apply before this checklist and still reject stale,
+delayed, proxy or unexpectedly gapped inputs.
+
+The model is instructed not to invent success probabilities, but its free-form
+output is not guaranteed to follow instructions. Ignore any uncalibrated
+probability it supplies. A high label does not mean a trade is likely to win.
+
+## Historical direction replay
+
+The Copilot evaluation endpoint replays the stored evidence direction, not the
+model's prose or a complete trading strategy. Existing reports do not retain
+structured entries, targets, invalidation levels, or forecast horizons. The
+replay simulates one standard lot from the next eligible bar's open to its
+close, with user-supplied full spread, slippage per fill and commission per
+side. These assumptions are not actual fills.
+
+Records are ordered chronologically into 60% development, 20% validation and
+20% out-of-sample groups. These retrospective splits do not establish that the
+strategy was pre-registered or prospectively validated, and no model is trained
+in a walk-forward procedure. Duplicate snapshots and records or outcomes lacking
+adequate timing, provenance, closed candles, direct data or gap-free coverage
+are excluded and counted. Fewer than 30 evaluated out-of-sample signals or
+inadequate coverage is insufficient evidence; even an adequately populated
+result is descriptive only. No forecast calibration or probability is
+measured, and historical replay cannot demonstrate future profitability.
+
 ## Known boundary
 
 Risk checks now run on every supported create/fill/modify operation. Transaction

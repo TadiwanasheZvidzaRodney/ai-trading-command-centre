@@ -106,6 +106,59 @@ single-node replica set because paper order/fill/close/reset mutations require
 transactions; external MongoDB deployments must provide replica-set or sharded
 transaction support. The API refuses startup against a standalone Mongo server.
 
+#### Private local knowledge
+
+The private library is disabled by default. To create a password hash without
+putting the password in shell history, run these commands from the repository
+root in an interactive terminal:
+
+```bash
+(umask 077; test -e .env.deploy.local || cp .env.deploy.example .env.deploy.local)
+chmod 600 .env.deploy.local
+npm run auth:hash -- --deploy-file
+```
+
+Copy the generated `AUTH_PASSWORD_HASH` from that local file into `.env`; do
+not share either file. Configure `AUTH_USERNAME` and a private `SESSION_SECRET`
+in `.env` as well. Then set these nonsecret local settings:
+
+```dotenv
+AUTH_MODE=session
+API_HOST=127.0.0.1
+API_PORT=4000
+API_URL=http://localhost:4000
+WEB_URL=http://localhost:3001
+PRIVATE_KNOWLEDGE_ENABLED=true
+PRIVATE_KNOWLEDGE_PORT=4001
+```
+
+Set `NEXT_PUBLIC_API_URL=http://localhost:4000` for the local web app if
+needed. Use `localhost` for the browser and API cookie host, and choose
+different ports for the web app, main API and private listener. Restart the
+applications after changing configuration and sign in. For the example above,
+start the API with `npm run dev -w @atc/api` and the web app with
+`npm run dev -w @atc/web -- --port 3001` in separate terminals. The private listener
+binds only to IPv4 loopback; session authentication, browser origin and CSRF
+are required. The local machine and its configured account are the trust
+boundary: other processes running as the same OS user are not isolated.
+If `PORT` is set, it overrides `API_PORT` and must match the port in `API_URL`.
+
+Uploads require rights acknowledgement and review before retrieval; search and
+user-reviewed report outcomes stay local and are not sent to GPT or stored in
+ordinary report history. Original files, extracted text and reviews are stored
+unencrypted under `~/.atc-private-knowledge`, separately from MongoDB. Back up
+both deliberately; deletion does not erase backups or guarantee secure
+erasure. Changing the configured username creates a separate library; changing
+the password for the same username retains the library but invalidates sessions.
+Legacy sessions must sign in again.
+
+Text and CSV are processed locally. PDF and image extraction additionally
+require local `pdftotext` or `tesseract`, Bubblewrap, `prlimit` and working
+Linux namespaces; missing tools or an unavailable sandbox produce explicit
+errors, with no remote or unsandboxed fallback. OCR can be inaccurate and must
+be reviewed. See [private knowledge operations](apps/api/src/knowledge/README.md)
+for limits, storage recovery and security boundaries.
+
 #### Configure OpenAI for Copilot
 
 Set these variables in the server's private `.env` (do not commit it):
@@ -142,6 +195,27 @@ direct quote; unavailable or unsuitable market data prevents the model call.
 Reference quotes preserve missing bid/ask/spread as `null`; the
 Copilot never invents executable prices. With MongoDB connected, successful
 history writes go to `copilot_analyses`; failed writes are logged.
+
+#### Configure separate quote and candle providers
+
+The existing provider selections can use OANDA practice quotes and Twelve Data
+candles at the same time. In the server's private `.env`, set:
+
+```dotenv
+MARKET_DATA_QUOTE_PROVIDER=oanda
+MARKET_DATA_CANDLE_PROVIDER=twelvedata
+MARKET_DATA_OANDA_ENVIRONMENT=practice
+AI_PROVIDER=openai-compatible
+AI_BASE_URL=https://api.openai.com/v1
+AI_MODEL=gpt-4o-mini
+```
+
+Also supply `MARKET_DATA_OANDA_API_TOKEN`, `MARKET_DATA_OANDA_ACCOUNT_ID`,
+`MARKET_DATA_TWELVE_DATA_API_KEY`, and `AI_API_KEY` privately. Restarting the
+API activates these selections, and the scheduler may start provider requests.
+This split does not provide automatic fallback. Verify account access, model
+availability, pricing, source licensing, candle freshness and continuity before
+relying on the data. These settings alone do not ensure Copilot's data gates pass.
 
 ### 2. Start the Local Database
 
@@ -192,9 +266,13 @@ Once running locally, the following pages are accessible:
 
 ## Security & Operational Procedures
 
-- **Authentication & CSRF:** In `session` mode, authentication requires secure HTTP cookies with double-submit CSRF headers on mutating requests. Password hashes are generated using bcrypt:
+- **Authentication & CSRF:** In `session` mode, authentication uses an
+  HttpOnly session cookie and double-submit CSRF headers on mutating requests.
+  Production cookies use the `Secure` flag and require HTTPS; local development
+  cookies use HTTP and must not be exposed to a network. Password hashes are
+  generated using bcrypt with hidden interactive entry:
   ```bash
-  npm run auth:hash
+  npm run auth:hash -- --deploy-file
   ```
 - **Disaster Recovery Drill:** Test MongoDB backup creation, snapshot extraction, drill database restoration, and verification:
   ```bash

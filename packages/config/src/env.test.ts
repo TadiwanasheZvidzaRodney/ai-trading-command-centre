@@ -16,6 +16,83 @@ describe('environment validation', () => {
     expect(env.PORT).toBeUndefined();
     expect(env.TRADING_MODE).toBe('research');
     expect(env.MARKET_DATA_QUOTE_PROVIDER).toBe('swissquote');
+    expect(env.PRIVATE_KNOWLEDGE_ENABLED).toBe(false);
+  });
+
+  it('refuses private knowledge when session authentication is disabled', () => {
+    expect(() => createEnv({ ...base, PRIVATE_KNOWLEDGE_ENABLED: 'true' }))
+      .toThrow(/private knowledge.*session/i);
+  });
+
+  it('refuses private knowledge when browser and API cookie hosts do not match', () => {
+    expect(() => createEnv({
+      ...base,
+      PRIVATE_KNOWLEDGE_ENABLED: 'true',
+      AUTH_MODE: 'session',
+      AUTH_USERNAME: 'owner',
+      AUTH_PASSWORD_HASH: `$2b$12$${'a'.repeat(53)}`,
+      WEB_URL: 'http://localhost:3001',
+      API_URL: 'http://127.0.0.1:4000',
+    })).toThrow(/private knowledge.*localhost/i);
+  });
+
+  it('accepts private knowledge for authenticated localhost development', () => {
+    const env = createEnv({
+      ...base,
+      PRIVATE_KNOWLEDGE_ENABLED: 'true',
+      AUTH_MODE: 'session',
+      AUTH_USERNAME: 'owner',
+      AUTH_PASSWORD_HASH: `$2b$12$${'a'.repeat(53)}`,
+      WEB_URL: 'http://localhost:3001',
+      API_URL: 'http://localhost:4000',
+      API_HOST: '127.0.0.1',
+    });
+    expect(env.PRIVATE_KNOWLEDGE_ENABLED).toBe(true);
+    expect(env.PRIVATE_KNOWLEDGE_PORT).toBe(4001);
+  });
+
+  it('refuses private knowledge when the session API is exposed beyond loopback', () => {
+    expect(() => createEnv({
+      ...base,
+      PRIVATE_KNOWLEDGE_ENABLED: 'true',
+      AUTH_MODE: 'session',
+      AUTH_USERNAME: 'owner',
+      AUTH_PASSWORD_HASH: `$2b$12$${'a'.repeat(53)}`,
+      WEB_URL: 'http://localhost:3001',
+      API_URL: 'http://localhost:4000',
+      API_HOST: '0.0.0.0',
+    })).toThrow(/private knowledge.*127\.0\.0\.1/i);
+  });
+
+  it.each([
+    { PRIVATE_KNOWLEDGE_PORT: '4000' },
+    { PRIVATE_KNOWLEDGE_PORT: '3001' },
+    { PORT: '4001' },
+  ])('refuses a private listener port that conflicts with the API or browser', (overrides) => {
+    expect(() => createEnv({
+      ...base,
+      PRIVATE_KNOWLEDGE_ENABLED: 'true',
+      AUTH_MODE: 'session',
+      AUTH_USERNAME: 'owner',
+      AUTH_PASSWORD_HASH: `$2b$12$${'a'.repeat(53)}`,
+      WEB_URL: 'http://localhost:3001',
+      API_URL: 'http://localhost:4000',
+      API_HOST: '127.0.0.1',
+      ...overrides,
+    })).toThrow(/private knowledge.*port/i);
+  });
+
+  it('refuses private knowledge if the configured API URL cannot reach the session listener', () => {
+    expect(() => createEnv({
+      ...base,
+      PRIVATE_KNOWLEDGE_ENABLED: 'true',
+      AUTH_MODE: 'session',
+      AUTH_USERNAME: 'owner',
+      AUTH_PASSWORD_HASH: `$2b$12$${'a'.repeat(53)}`,
+      WEB_URL: 'http://localhost:3001',
+      API_URL: 'http://localhost:4999',
+      API_HOST: '127.0.0.1',
+    })).toThrow(/private knowledge.*API_URL.*port/i);
   });
 
   it('accepts the platform-provided port', () => {

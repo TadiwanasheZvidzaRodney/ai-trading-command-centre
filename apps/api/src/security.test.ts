@@ -1,8 +1,9 @@
 import { createEnv } from '@atc/config';
+import bcrypt from 'bcryptjs';
 import type { Db } from 'mongodb';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { DatabaseLike } from './db/mongo.js';
 import { buildServer } from './server.js';
+import { AuthService } from './auth/service.js';
 import { CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE } from './auth/types.js';
 
 const bcryptLikeHash = `$2b$12$${'a'.repeat(53)}`;
@@ -131,34 +132,34 @@ describe('Phase 9 Production Hardening & Security Controls', () => {
 
   it('enforces CSRF protection on mutating endpoints in session mode', async () => {
     const mem = memoryDb();
+    const password = 'synthetic-password123';
+    const passwordHash = await bcrypt.hash(password, 4);
+    await new AuthService(mem.db).seed('trader', passwordHash);
     const app = await buildServer({
-      env: createEnv(prodEnv),
+      env: createEnv({ ...prodEnv, AUTH_PASSWORD_HASH: passwordHash }),
       db: { db: mem.db, ping: async () => true },
       logger: false,
     });
     servers.push(app);
 
-    // Login with valid credentials to get a session
     const loginRes = await app.inject({
       method: 'POST',
       url: '/api/v1/auth/login',
-      payload: { username: 'trader', password: 'password123' },
+      payload: { username: 'trader', password },
     });
-    // Even if password fails bcrypt verification, we test the CSRF middleware directly
-    // by creating a valid mock session in DB.
-    const { SessionService } = await import('./auth/session.js');
-    const sessionService = new SessionService(mem.db, 24);
-    const session = await sessionService.create(
-      { id: 'user_1', username: 'trader' },
-      { ip: '127.0.0.1', userAgent: 'test' },
-    );
+    expect(loginRes.statusCode).toBe(200);
+    const token = loginRes.cookies.find((cookie) => cookie.name === SESSION_COOKIE)?.value;
+    const csrfToken = loginRes.cookies.find((cookie) => cookie.name === CSRF_COOKIE)?.value;
+    expect(token).toBeTruthy();
+    expect(csrfToken).toBeTruthy();
+    expect(loginRes.json().csrfToken).toBe(csrfToken);
 
     // Mutating request WITHOUT CSRF header must fail 403
     const noCsrf = await app.inject({
       method: 'POST',
       url: '/api/v1/risk/kill-switch',
       headers: {
-        cookie: `${SESSION_COOKIE}=${session.token}; ${CSRF_COOKIE}=${session.csrfToken}`,
+        cookie: `${SESSION_COOKIE}=${token}; ${CSRF_COOKIE}=${csrfToken}`,
       },
       payload: { enabled: true },
     });
@@ -170,7 +171,7 @@ describe('Phase 9 Production Hardening & Security Controls', () => {
       method: 'POST',
       url: '/api/v1/risk/kill-switch',
       headers: {
-        cookie: `${SESSION_COOKIE}=${session.token}; ${CSRF_COOKIE}=${session.csrfToken}`,
+        cookie: `${SESSION_COOKIE}=${token}; ${CSRF_COOKIE}=${csrfToken}`,
         [CSRF_HEADER]: 'mismatched-token',
       },
       payload: { enabled: true },
@@ -183,8 +184,8 @@ describe('Phase 9 Production Hardening & Security Controls', () => {
       method: 'POST',
       url: '/api/v1/risk/kill-switch',
       headers: {
-        cookie: `${SESSION_COOKIE}=${session.token}; ${CSRF_COOKIE}=${session.csrfToken}`,
-        [CSRF_HEADER]: session.csrfToken,
+        cookie: `${SESSION_COOKIE}=${token}; ${CSRF_COOKIE}=${csrfToken}`,
+        [CSRF_HEADER]: csrfToken,
       },
       payload: { enabled: true, reason: 'security drill' },
     });

@@ -33,6 +33,14 @@ export interface CopilotAnalysisStore {
   }): Promise<CopilotAnalysisSummary[]>;
 }
 
+export interface CopilotScenarioStore {
+  listForEvaluation(query: {
+    instrument: InstrumentSymbol;
+    timeframe: Timeframe;
+    limit: number;
+  }): Promise<CopilotAnalysisDocument[]>;
+}
+
 function summarise(report: AnalysisReport): string {
   const [firstParagraph] = report.report.split(/\n{2,}/);
   const text = (firstParagraph ?? '')
@@ -43,7 +51,7 @@ function summarise(report: AnalysisReport): string {
   return text.length > 180 ? `${text.slice(0, 177)}...` : text;
 }
 
-export class MongoCopilotAnalysisStore implements CopilotAnalysisStore {
+export class MongoCopilotAnalysisStore implements CopilotAnalysisStore, CopilotScenarioStore {
   private readonly db: Db;
 
   constructor(db: Db) {
@@ -78,5 +86,17 @@ export class MongoCopilotAnalysisStore implements CopilotAnalysisStore {
       instrument: document.instrument,
       timeframe: document.timeframe,
     }));
+  }
+
+  async listForEvaluation(query: {
+    instrument: InstrumentSymbol;
+    timeframe: Timeframe;
+    limit: number;
+  }): Promise<CopilotAnalysisDocument[]> {
+    return this.collection
+      .find({ instrument: query.instrument, timeframe: query.timeframe })
+      .sort({ 'report.generated_at': -1 })
+      .limit(query.limit)
+      .toArray();
   }
 }

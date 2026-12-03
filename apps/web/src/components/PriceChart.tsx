@@ -2,7 +2,8 @@
 
 import type { CandleSeries } from '@atc/shared';
 import type { IChartApi, ISeriesApi, UTCTimestamp } from 'lightweight-charts';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { captureChartLocally } from './chartCapture';
 
 function isIntraday(timeframe: CandleSeries['timeframe']): boolean {
   return ['1m', '5m', '15m', '30m', '1h', '4h'].includes(timeframe);
@@ -12,12 +13,19 @@ export function PriceChart({
   series,
   pricePrecision,
   tickSize,
+  captureIdentity,
 }: {
   series: CandleSeries;
   pricePrecision: number;
   tickSize: number;
+  /** Only supplied after the report's content hash has been verified. */
+  captureIdentity?: { id: string; provider: string; asOf: string };
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const [chartReady, setChartReady] = useState(false);
+  const [chartError, setChartError] = useState<string | null>(null);
+  const [capture, setCapture] = useState<string | null>(null);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -114,6 +122,8 @@ export function PriceChart({
       }
 
       chart.timeScale().fitContent();
+      chartRef.current = chart;
+      setChartReady(true);
 
       resizeObserver = new ResizeObserver((entries) => {
         const entry = entries[0];
@@ -126,13 +136,16 @@ export function PriceChart({
       resizeObserver.observe(container);
     }
 
-    void mount();
+    void mount().catch(() => {
+      if (!cancelled) setChartError('The chart could not be rendered. Capture is unavailable.');
+    });
 
     return () => {
       cancelled = true;
       resizeObserver?.disconnect();
       volumeSeries = null;
       candleSeries = null;
+      chartRef.current = null;
       chart?.remove();
       chart = null;
     };
@@ -148,11 +161,34 @@ export function PriceChart({
   }
 
   return (
-    <div
-      ref={containerRef}
-      className="price-chart"
-      role="img"
-      aria-label={`${series.instrument} ${series.timeframe} candlestick chart from ${series.from} to ${series.to}`}
-    />
+    <div>
+      {chartError && <p className="banner error" role="alert">{chartError}</p>}
+      <div
+        ref={containerRef}
+        className="price-chart"
+        role="img"
+        aria-label={`${series.instrument} ${series.timeframe} candlestick chart from ${series.from} to ${series.to}`}
+      />
+      {captureIdentity && (
+        <div className="snapshot-capture">
+          <button type="button" className="btn btn-secondary" disabled={!chartReady || !!chartError} onClick={() => {
+            try {
+              if (!chartRef.current) throw new Error('Chart not ready');
+              setCapture(captureChartLocally(chartRef.current));
+            } catch {
+              setChartError('Local chart capture failed. Please try again after reloading the report.');
+            }
+          }}>Capture chart locally</button>
+          <p>Capture stays in this browser; it is not uploaded.</p>
+          {capture && (
+            <figure>
+              {/* This image is generated locally by lightweight-charts, not fetched remotely. */}
+              <img src={capture} alt={`${series.instrument} ${series.timeframe} captured chart`} />
+              <figcaption>Snapshot {captureIdentity.id} · {captureIdentity.provider} · Closed through {captureIdentity.asOf}</figcaption>
+            </figure>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

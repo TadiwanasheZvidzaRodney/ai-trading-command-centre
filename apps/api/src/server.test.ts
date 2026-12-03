@@ -1,8 +1,12 @@
 import { createEnv } from '@atc/config';
 import type { Db } from 'mongodb';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { DatabaseLike } from './db/mongo.js';
-import { buildServer } from './server.js';
+import { buildPrivateServer, buildServer, startPrivateListener } from './server.js';
 
 const baseEnv = {
   NODE_ENV: 'test',
@@ -49,6 +53,109 @@ describe('API foundation', () => {
     expect(body.status).toBe('ok');
     expect(body.checks.database.status).toBe('ok');
     expect(body.liveTradingEnabled).toBe(false);
+  });
+
+  it('uses the browser origin for CORS when WEB_URL has a trailing slash', async () => {
+    const app = await makeServer({ WEB_URL: 'http://localhost:3001/' });
+    const response = await app.inject({
+      method: 'GET', url: '/health', headers: { origin: 'http://localhost:3001' },
+    });
+    expect(response.headers['access-control-allow-origin']).toBe('http://localhost:3001');
+  });
+
+  describe('private listener foundation', () => {
+    it('does not open a private listener when the feature is disabled', async () => {
+      expect(startPrivateListener).toBeTypeOf('function');
+      const listener = await startPrivateListener({
+        env: createEnv(baseEnv),
+        root: '/nonexistent/disabled-private-storage',
+        resolveSession: async () => null,
+        scenarioExists: async () => false,
+      });
+      expect(listener).toBeNull();
+    });
+
+    it('binds the private listener only to loopback when enabled', async () => {
+      const reservation = createServer();
+      await new Promise<void>((resolve, reject) => {
+        reservation.once('error', reject);
+        reservation.listen(0, '127.0.0.1', resolve);
+      });
+      const address = reservation.address();
+      if (!address || typeof address === 'string') throw new Error('Expected TCP address');
+      const port = address.port;
+      await new Promise<void>((resolve, reject) => reservation.close((error) => error ? reject(error) : resolve()));
+      const root = await mkdtemp(path.join(tmpdir(), 'atc-private-listener-'));
+      try {
+        const env = createEnv({
+          ...baseEnv, AUTH_MODE: 'session', AUTH_USERNAME: 'owner',
+          AUTH_PASSWORD_HASH: bcryptLikeHash, API_HOST: '127.0.0.1',
+          API_URL: 'http://localhost:4000', WEB_URL: 'http://localhost:3001',
+          PRIVATE_KNOWLEDGE_ENABLED: 'true', PRIVATE_KNOWLEDGE_PORT: String(port),
+        });
+        expect(startPrivateListener).toBeTypeOf('function');
+        const listener = await startPrivateListener({
+          env, root, resolveSession: async () => null, scenarioExists: async () => false,
+        });
+        if (!listener) throw new Error('Expected private listener');
+        try {
+          expect(listener.server.address()).toMatchObject({ address: '127.0.0.1', port });
+          const response = await listener.inject({
+            method: 'GET', url: '/api/v1/knowledge/documents', remoteAddress: '127.0.0.1',
+            headers: { host: `localhost:${port}`, origin: 'http://localhost:3001' },
+          });
+          expect(response.statusCode).toBe(401);
+        } finally { await listener.close(); }
+      } finally { await rm(root, { recursive: true, force: true }); }
+    });
+
+    it('refuses to build when private knowledge is disabled', async () => {
+      expect(buildPrivateServer).toBeTypeOf('function');
+      await expect(buildPrivateServer({
+        env: createEnv(baseEnv),
+        resolveSession: async () => null,
+        registerRoutes: async () => {},
+      })).rejects.toThrow(/private knowledge.*disabled/i);
+    });
+
+    it('isolates private routes behind authenticated localhost access and sanitizes errors', async () => {
+      const env = createEnv({
+        ...baseEnv,
+        PRIVATE_KNOWLEDGE_ENABLED: 'true',
+        AUTH_MODE: 'session',
+        AUTH_USERNAME: 'owner',
+        AUTH_PASSWORD_HASH: bcryptLikeHash,
+        API_HOST: '127.0.0.1',
+        API_URL: 'http://localhost:4000',
+        WEB_URL: 'http://localhost:3001/',
+      });
+      expect(buildPrivateServer).toBeTypeOf('function');
+      const app = await buildPrivateServer({
+        env,
+        resolveSession: async (token) => token === 'valid-session'
+          ? { mode: 'session', user: { id: 'owner', username: 'owner' } }
+          : null,
+        registerRoutes: async (server) => {
+          server.get('/private/test', async () => { throw new Error('private source text'); });
+        },
+      });
+      servers.push(app);
+      const headers = {
+        host: 'localhost:4001',
+        origin: 'http://localhost:3001',
+        cookie: 'atc_session=valid-session',
+      };
+      const unauthorized = await app.inject({
+        method: 'GET', url: '/private/test', remoteAddress: '127.0.0.1',
+        headers: { ...headers, cookie: '' },
+      });
+      expect(unauthorized.statusCode).toBe(401);
+      const failure = await app.inject({
+        method: 'GET', url: '/private/test', remoteAddress: '127.0.0.1', headers,
+      });
+      expect(failure.statusCode).toBe(500);
+      expect(failure.body).not.toContain('private source text');
+    });
   });
 
   it('reports degraded when the database is unreachable', async () => {

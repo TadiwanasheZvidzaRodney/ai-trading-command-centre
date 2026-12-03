@@ -107,7 +107,7 @@ export class YahooCandleProvider implements CandleProvider {
     if (error) {
       throw new ProviderResponseError(
         this.id,
-        `Yahoo returned an error: ${error.description ?? error.code ?? 'unknown error'}`,
+        'Yahoo returned an error response',
       );
     }
     const result = data.chart?.result?.[0];

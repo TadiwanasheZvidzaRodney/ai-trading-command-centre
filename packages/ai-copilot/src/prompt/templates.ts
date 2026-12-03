@@ -4,7 +4,7 @@ Your analysis should be:
 - Factual and grounded in the provided technical data
 - Balanced, noting both bullish and bearish signals
 - Specific about confluence and divergence between indicators
-- Clear about confidence levels and assumptions
+- Clear about assumptions and limitations
 - Focused on setups with entry/exit logic rather than direction prediction
 - Explicit about limitations and risks
 
@@ -24,11 +24,13 @@ Based on the above market data and technical indicators, provide a comprehensive
 3. **Potential Trade Setups**: Identify 2-4 setup possibilities with:
    - Entry conditions
    - Stop loss and take profit levels (with rationale)
-   - Risk/reward ratio
-   - Confidence level (low/medium/high)
+   - Supporting and conflicting evidence, without predicting a success percentage
 4. **Key Assumptions**: What must remain true for analysis to hold?
 5. **Invalidation Conditions**: When would this thesis break?
 6. **Market Events**: How might upcoming macro events affect the setup?
 
-Be conservative. Favor high-confluence setups over speculative trades.`;
+Use the supplied deterministic evidence-strength rating without changing it. It describes evidence
+coverage and alignment, not probability, forecast accuracy, or expected profitability. Be conservative.
+Do not calculate risk/reward ratios or position sizes; these require deterministic risk controls.
+Favor high-confluence setups over speculative trades.`;
 };

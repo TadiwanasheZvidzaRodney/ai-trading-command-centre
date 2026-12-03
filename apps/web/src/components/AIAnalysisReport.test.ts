@@ -48,4 +48,40 @@ describe('Copilot report provider status', () => {
     expect(html).toContain('Fallback analysis');
     expect(html).toContain('HTTP 401');
   });
+
+  it('shows deterministic direction, evidence and prominent missing-source warnings', () => {
+    const html = renderToStaticMarkup(createElement(AIAnalysisReport, {
+      report: { ...report, evidence: { ...report.evidence,
+        source_status: { news: 'unavailable', calendar: 'unavailable' },
+        evidence_strength: { version: 1, level: 'low', direction: 'bearish',
+          supporting: ['Downtrend'], conflicting: ['Momentum rising'], limitations: ['News missing'] },
+      } },
+      inferenceTimeMs: 20,
+    }));
+    expect(html).toContain('bearish');
+    expect(html).toContain('Downtrend');
+    expect(html).toContain('Momentum rising');
+    expect(html).toContain('News missing');
+    expect(html).toMatch(/news.*unavailable/i);
+    expect(html).toMatch(/calendar.*unavailable/i);
+    expect(html).toMatch(/not.*win probability/i);
+  });
+
+  it('keeps older reports readable without inventing evidence or source status', () => {
+    const html = renderToStaticMarkup(createElement(AIAnalysisReport, { report, inferenceTimeMs: 20 }));
+    expect(html).toMatch(/evidence strength unavailable/i);
+    expect(html).toMatch(/source status unavailable/i);
+    expect(html).toContain('Market analysis');
+  });
+
+  it('distinguishes an unavailable calendar from available news and recovers when both are available', () => {
+    const render = (calendar: 'available' | 'unavailable') => renderToStaticMarkup(createElement(AIAnalysisReport, {
+      report: { ...report, evidence: { ...report.evidence, source_status: { news: 'available', calendar } } },
+      inferenceTimeMs: 20,
+    }));
+    expect(render('unavailable')).toMatch(/calendar unavailable or incomplete/i);
+    expect(render('unavailable')).toMatch(/news:.*available/i);
+    expect(render('available')).toMatch(/calendar:.*available/i);
+    expect(render('available')).not.toContain('Limited report');
+  });
 });

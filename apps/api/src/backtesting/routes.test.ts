@@ -1,6 +1,7 @@
 import type { MarketDataService } from '@atc/market-data';
-import type { Candle } from '@atc/shared';
+import type { Candle, CandleSeries } from '@atc/shared';
 import { createEnv } from '@atc/config';
+import * as backtesting from '@atc/backtesting';
 import type { Db } from 'mongodb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildServer } from '../server.js';
@@ -22,7 +23,10 @@ class FakeCollection {
   readonly docs: Doc[] = [];
 
   async findOne(filter: Doc = {}): Promise<Doc | null> {
-    return this.docs.find((doc) => Object.entries(filter).every(([key, value]) => doc[key] === value)) ?? null;
+    return (
+      this.docs.find((doc) => Object.entries(filter).every(([key, value]) => doc[key] === value)) ??
+      null
+    );
   }
 
   find(filter: Doc = {}) {
@@ -92,27 +96,32 @@ function candles(count = 140): Candle[] {
   });
 }
 
-function fakeMarketData(series: Candle[] = candles()): MarketDataService {
+function fakeMarketData(
+  series: Candle[] = candles(),
+  overrides: Partial<CandleSeries> = {},
+): MarketDataService {
+  const candleSeries: CandleSeries = {
+    instrument: 'XAU/USD',
+    timeframe: '1d',
+    provider: {
+      id: 'fake',
+      displayName: 'Fake candles',
+      quality: 'reference',
+    },
+    candles: series,
+    fetchedAt: new Date().toISOString(),
+    from: new Date(series[0]?.time ?? START).toISOString(),
+    to: new Date(series[series.length - 1]?.time ?? START).toISOString(),
+    quality: 'reference',
+    proxy: false,
+    duplicatesRemoved: 0,
+    gaps: [],
+    notes: [],
+    ...overrides,
+  };
   return {
     getCandles: vi.fn(async () => ({
-      series: {
-        instrument: 'XAU/USD',
-        timeframe: '1d',
-        provider: {
-          id: 'fake',
-          displayName: 'Fake candles',
-          quality: 'reference',
-        },
-        candles: series,
-        fetchedAt: new Date().toISOString(),
-        from: new Date(series[0]?.time ?? START).toISOString(),
-        to: new Date(series[series.length - 1]?.time ?? START).toISOString(),
-        quality: 'reference',
-        proxy: false,
-        duplicatesRemoved: 0,
-        gaps: [],
-        notes: [],
-      },
+      series: candleSeries,
       cached: false,
     })),
     getQuotes: vi.fn(async () => ({ quotes: [], errors: [], fetchedAt: new Date().toISOString() })),
@@ -134,6 +143,7 @@ async function makeServer(marketData = fakeMarketData()) {
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   while (servers.length > 0) {
     await servers.pop()?.close();
   }
@@ -183,6 +193,26 @@ describe('backtest API', () => {
     expect(body.candleCount).toBe(91);
     expect(body.split.development.from).toBe('2026-01-01T00:00:00.000Z');
     expect(body.verdict).toBe('insufficient-evidence');
+    expect(body.dataProvenance).toEqual({
+      provider: { id: 'fake', displayName: 'Fake candles', quality: 'reference' },
+      requestedRange: { from: request.from, to: request.to },
+      sourceRange: {
+        from: '2026-01-01T00:00:00.000Z',
+        to: new Date(START + 139 * DAY).toISOString(),
+      },
+      selectedRange: { from: request.from, to: request.to },
+      assessedAt: expect.any(String),
+      quality: 'reference',
+      proxy: false,
+      gaps: [],
+      completeness: {
+        totalCandles: 91,
+        completeCandles: 0,
+        incompleteCandles: 0,
+        unspecifiedCandles: 91,
+        inProgressCandles: 0,
+      },
+    });
     expect(database.collection('backtest_runs').docs).toHaveLength(1);
 
     const fetched = await app.inject({
@@ -196,6 +226,566 @@ describe('backtest API', () => {
     expect(list.statusCode).toBe(200);
     expect(list.json().data.runs).toHaveLength(1);
     expect(list.json().data.runs[0].runId).toBe(body.runId);
+    expect(list.json().data.runs[0].dataProvenance).toEqual(body.dataProvenance);
+    expect(database.collection('backtest_runs').docs[0]?.dataProvenance).toEqual(
+      body.dataProvenance,
+    );
+  });
+
+  it('warns when selected history is truncated even if the source spans the requested range', async () => {
+    const data = candles();
+    const selected = [data[5]!, data[10]!].map((candle) => ({ ...candle, complete: true }));
+    const { app, database } = await makeServer(
+      fakeMarketData([data[139]!, ...selected.reverse(), { ...data[0]!, time: START - DAY }], {
+        from: new Date(START - DAY).toISOString(),
+        to: new Date(data[139]!.time).toISOString(),
+      }),
+    );
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
+    expect(response.statusCode).toBe(201);
+    const body = response.json().data;
+    expect(body.candleCount).toBe(2);
+    expect(body.dataProvenance.selectedRange).toEqual({
+      from: new Date(START + 5 * DAY).toISOString(),
+      to: new Date(START + 10 * DAY).toISOString(),
+    });
+    expect(body.dataProvenance.completeness).toEqual({
+      totalCandles: 2,
+      completeCandles: 2,
+      incompleteCandles: 0,
+      unspecifiedCandles: 0,
+      inProgressCandles: 0,
+    });
+    expect(body.warnings).toContain('Candle history starts after the requested start date.');
+    expect(body.warnings).toContain('Candle history ends before the requested end date.');
+    expect(body.warnings.join(' ')).not.toContain('unspecified completeness');
+    const detail = await app.inject({ method: 'GET', url: `/api/v1/backtests/${body.runId}` });
+    const list = await app.inject({ method: 'GET', url: '/api/v1/backtests' });
+    expect(detail.json().data.dataProvenance.selectedRange).toEqual(
+      body.dataProvenance.selectedRange,
+    );
+    expect(list.json().data.runs[0].dataProvenance.selectedRange).toEqual(
+      body.dataProvenance.selectedRange,
+    );
+    expect(database.collection('backtest_runs').docs[0]?.dataProvenance).toEqual(
+      body.dataProvenance,
+    );
+  });
+
+  it('warns when no candles fall in the requested range despite source candles on both sides', async () => {
+    const data = candles();
+    const { app } = await makeServer(
+      fakeMarketData([{ ...data[0]!, time: START - DAY }, data[139]!]),
+    );
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
+    expect(response.statusCode).toBe(201);
+    const body = response.json().data;
+    expect(body.candleCount).toBe(0);
+    expect(body.dataProvenance.selectedRange).toEqual({ from: null, to: null });
+    expect(body.dataProvenance.completeness.totalCandles).toBe(0);
+    expect(body.warnings).toContain('No candle history falls within the requested range.');
+    expect(body.warnings.join(' ')).not.toContain('unspecified completeness');
+  });
+
+  it('warns about unspecified completeness only for selected candles', async () => {
+    const data = candles();
+    const series: Candle[] = data.map((candle) => ({ ...candle, complete: true }));
+    series[25] = data[25]!;
+    series[120] = data[120]!;
+    const { app } = await makeServer(fakeMarketData(series));
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
+    expect(response.statusCode).toBe(201);
+    const body = response.json().data;
+    expect(body.dataProvenance.completeness).toEqual({
+      totalCandles: 91,
+      completeCandles: 90,
+      incompleteCandles: 0,
+      unspecifiedCandles: 1,
+      inProgressCandles: 0,
+    });
+    expect(body.warnings).toContain(
+      '1 candle(s) in the requested range have unspecified completeness; closed status is unknown.',
+    );
+    expect(body.warnings).not.toContain('Candle history starts after the requested start date.');
+    expect(body.warnings).not.toContain('Candle history ends before the requested end date.');
+  });
+
+  it('records only candles the engine selects when timestamps are duplicated or OHLC is invalid', async () => {
+    const data = candles();
+    const first = { ...data[5]!, complete: true };
+    const duplicate = { ...first, complete: false };
+    const invalid = { ...data[10]!, close: Number.NaN, complete: false };
+    const last = { ...data[15]!, complete: true };
+    const { app } = await makeServer(fakeMarketData([last, invalid, first, duplicate]));
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
+    expect(response.statusCode).toBe(201);
+    const body = response.json().data;
+    expect(body.candleCount).toBe(2);
+    expect(body.dataProvenance.selectedRange).toEqual({
+      from: new Date(first.time).toISOString(),
+      to: new Date(last.time).toISOString(),
+    });
+    expect(body.dataProvenance.completeness).toEqual({
+      totalCandles: 2,
+      completeCandles: 2,
+      incompleteCandles: 0,
+      unspecifiedCandles: 0,
+      inProgressCandles: 0,
+    });
+  });
+
+  it('retains provenance and warnings for proxy, incomplete, and gapped candle data', async () => {
+    const data = candles();
+    data[50] = { ...data[50]!, complete: false };
+    const gap = {
+      after: data[40]!.time,
+      before: data[42]!.time,
+      missing: 1,
+      expected: false,
+    };
+    const { app } = await makeServer(
+      fakeMarketData(data, {
+        provider: { id: 'proxy-feed', displayName: 'Proxy feed', quality: 'proxy' },
+        quality: 'proxy',
+        proxy: true,
+        proxyFor: 'XAU/USD',
+        gaps: [gap],
+        notes: ['Source-specific proxy limitation.'],
+      }),
+    );
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
+
+    expect(response.statusCode).toBe(201);
+    const body = response.json().data;
+    expect(body.dataProvenance).toMatchObject({
+      provider: { id: 'proxy-feed', quality: 'proxy' },
+      quality: 'proxy',
+      proxy: true,
+      proxyFor: 'XAU/USD',
+      gaps: [gap],
+      completeness: {
+        totalCandles: 91,
+        completeCandles: 0,
+        incompleteCandles: 1,
+        unspecifiedCandles: 90,
+        inProgressCandles: 0,
+      },
+    });
+    expect(body.warnings.join(' ')).toContain('proxy candle data');
+    expect(body.warnings.join(' ')).toContain('unexpected candle data gaps');
+    expect(body.warnings.join(' ')).toContain('incomplete candle');
+    expect(body.warnings).toContain('Source-specific proxy limitation.');
+  });
+
+  it.each([
+    {
+      label: 'missing start',
+      makeCandles: (data: Candle[]) => data.slice(1),
+      overrides: {},
+      warning: 'starts after the requested start',
+    },
+    {
+      label: 'missing end',
+      makeCandles: (data: Candle[]) => data.slice(0, 90),
+      overrides: {},
+      warning: 'ends before the requested end',
+    },
+    {
+      label: 'no candles in range',
+      makeCandles: (data: Candle[]) => data.slice(100),
+      overrides: {},
+      warning: 'No candle history falls within the requested range',
+    },
+    {
+      label: 'proxy flag',
+      makeCandles: (data: Candle[]) => data,
+      overrides: { proxy: true },
+      warning: 'proxy candle data',
+    },
+    {
+      label: 'proxy instrument',
+      makeCandles: (data: Candle[]) => data,
+      overrides: { proxyFor: 'XAU/USD' as const },
+      warning: 'proxy candle data',
+    },
+    {
+      label: 'proxy series quality',
+      makeCandles: (data: Candle[]) => data,
+      overrides: { quality: 'proxy' as const },
+      warning: 'proxy candle data',
+    },
+    {
+      label: 'proxy provider quality',
+      makeCandles: (data: Candle[]) => data,
+      overrides: { provider: { id: 'fake', displayName: 'Fake', quality: 'proxy' as const } },
+      warning: 'proxy candle data',
+    },
+    {
+      label: 'delayed series quality',
+      makeCandles: (data: Candle[]) => data,
+      overrides: { quality: 'delayed' as const },
+      warning: 'delayed candle data',
+    },
+    {
+      label: 'delayed provider quality',
+      makeCandles: (data: Candle[]) => data,
+      overrides: { provider: { id: 'fake', displayName: 'Fake', quality: 'delayed' as const } },
+      warning: 'delayed candle data',
+    },
+    {
+      label: 'provider delay',
+      makeCandles: (data: Candle[]) => data,
+      overrides: {
+        provider: {
+          id: 'fake',
+          displayName: 'Fake',
+          quality: 'reference' as const,
+          delaySeconds: 1,
+        },
+      },
+      warning: 'delayed candle data',
+    },
+    {
+      label: 'unexpected gap',
+      makeCandles: (data: Candle[]) => data,
+      overrides: {
+        gaps: [{ after: START + DAY, before: START + 3 * DAY, missing: 1, expected: false }],
+      },
+      warning: 'unexpected candle data gaps',
+    },
+    {
+      label: 'incomplete candle',
+      makeCandles: (data: Candle[]) =>
+        data.map((candle, index) => (index === 10 ? { ...candle, complete: false } : candle)),
+      overrides: {},
+      warning: 'incomplete candle',
+    },
+  ])(
+    'does not publish a profitable verdict with $label',
+    async ({ makeCandles, overrides, warning }) => {
+      const original = backtesting.runBacktest;
+      const engine = vi.spyOn(backtesting, 'runBacktest').mockImplementation((input) => ({
+        ...original(input),
+        verdict: 'out-of-sample-profitable',
+      }));
+      const data = makeCandles(candles().map((candle) => ({ ...candle, complete: true })));
+      const { app, database } = await makeServer(fakeMarketData(data, overrides));
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/backtests',
+        payload: request,
+      });
+      expect(response.statusCode).toBe(201);
+      const body = response.json().data;
+      const engineResult = engine.mock.results[0]!.value;
+      expect(engineResult.verdict).toBe('out-of-sample-profitable');
+      expect(body.verdict).toBe('insufficient-evidence');
+      expect(body.warnings.join(' ')).toContain(warning);
+      expect(body.warnings).toContain(
+        'Verdict is insufficient-evidence because the candle data is unsuitable.',
+      );
+      expect(body.metrics).toEqual(engineResult.metrics);
+      expect(body.splitMetrics).toEqual(engineResult.splitMetrics);
+      expect(body.trades).toEqual(engineResult.trades);
+      expect(database.collection('backtest_runs').docs[0]?.verdict).toBe('insufficient-evidence');
+      const detail = await app.inject({ method: 'GET', url: `/api/v1/backtests/${body.runId}` });
+      const list = await app.inject({ method: 'GET', url: '/api/v1/backtests' });
+      expect(detail.json().data.verdict).toBe('insufficient-evidence');
+      expect(list.json().data.runs[0].verdict).toBe('insufficient-evidence');
+    },
+  );
+
+  it('does not downgrade profitability solely for unspecified completeness or irrelevant gaps', async () => {
+    const original = backtesting.runBacktest;
+    vi.spyOn(backtesting, 'runBacktest').mockImplementation((input) => ({
+      ...original(input),
+      verdict: 'out-of-sample-profitable',
+    }));
+    const { app } = await makeServer(
+      fakeMarketData(candles(), {
+        gaps: [
+          { after: START + DAY, before: START + 3 * DAY, missing: 1, expected: true },
+          { after: START + 100 * DAY, before: START + 102 * DAY, missing: 1, expected: false },
+        ],
+      }),
+    );
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
+    expect(response.statusCode).toBe(201);
+    expect(response.json().data.verdict).toBe('out-of-sample-profitable');
+    expect(response.json().data.warnings.join(' ')).toContain('unspecified completeness');
+  });
+
+  it('downgrades a profitable verdict when selected Yahoo-style candles have not closed', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-03-31T12:00:00.000Z'));
+    const original = backtesting.runBacktest;
+    const engine = vi.spyOn(backtesting, 'runBacktest').mockImplementation((input) => ({
+      ...original(input),
+      verdict: 'out-of-sample-profitable',
+    }));
+    const { app, database } = await makeServer(fakeMarketData(candles()));
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
+    expect(response.statusCode).toBe(201);
+    const body = response.json().data;
+    expect(engine.mock.results[0]!.value.verdict).toBe('out-of-sample-profitable');
+    expect(body.verdict).toBe('insufficient-evidence');
+    expect(body.dataProvenance.completeness.inProgressCandles).toBe(2);
+    expect(body.dataProvenance.assessedAt).toBe('2026-03-31T12:00:00.000Z');
+    expect(body.warnings).toContain(
+      'Backtest includes 2 candle(s) in the requested range that have not yet closed by the assessment time.',
+    );
+    expect(body.metrics).toEqual(engine.mock.results[0]!.value.metrics);
+    expect(body.candleCount).toBe(91);
+    const detail = await app.inject({ method: 'GET', url: `/api/v1/backtests/${body.runId}` });
+    const list = await app.inject({ method: 'GET', url: '/api/v1/backtests' });
+    expect(detail.json().data.dataProvenance.completeness.inProgressCandles).toBe(2);
+    expect(list.json().data.runs[0].dataProvenance.completeness.inProgressCandles).toBe(2);
+    expect(database.collection('backtest_runs').docs[0]?.verdict).toBe('insufficient-evidence');
+  });
+
+  it('does not penalize historical unspecified bars at the close boundary or future bars outside the range', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-04-02T00:00:00.000Z'));
+    const original = backtesting.runBacktest;
+    vi.spyOn(backtesting, 'runBacktest').mockImplementation((input) => ({
+      ...original(input),
+      verdict: 'out-of-sample-profitable',
+    }));
+    const { app } = await makeServer(fakeMarketData(candles()));
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
+    expect(response.statusCode).toBe(201);
+    const body = response.json().data;
+    expect(body.verdict).toBe('out-of-sample-profitable');
+    expect(body.dataProvenance.completeness.inProgressCandles).toBe(0);
+    expect(body.warnings.join(' ')).toContain('unspecified completeness');
+    expect(body.warnings.join(' ')).not.toContain('have not yet closed');
+  });
+
+  it('does not trust an explicitly complete flag on a candle whose timeframe has not elapsed', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-04-01T12:00:00.000Z'));
+    const original = backtesting.runBacktest;
+    vi.spyOn(backtesting, 'runBacktest').mockImplementation((input) => ({
+      ...original(input),
+      verdict: 'out-of-sample-profitable',
+    }));
+    const data = candles().map((candle) => ({ ...candle, complete: true }));
+    const { app } = await makeServer(fakeMarketData(data));
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
+    expect(response.statusCode).toBe(201);
+    expect(response.json().data.verdict).toBe('insufficient-evidence');
+    expect(response.json().data.dataProvenance.completeness.inProgressCandles).toBe(1);
+  });
+
+  it('uses the requested timeframe and the exact close boundary for in-progress assessment', async () => {
+    const hour = 3_600_000;
+    const close = START + 91 * hour;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(close - 1);
+    const original = backtesting.runBacktest;
+    vi.spyOn(backtesting, 'runBacktest').mockImplementation((input) => ({
+      ...original(input),
+      verdict: 'out-of-sample-profitable',
+    }));
+    const hourly = candles().map((candle, index) => ({ ...candle, time: START + index * hour }));
+    const { app } = await makeServer(fakeMarketData(hourly, { timeframe: '1h' }));
+    const payload = { ...request, timeframe: '1h', to: new Date(START + 90 * hour).toISOString() };
+    const before = await app.inject({ method: 'POST', url: '/api/v1/backtests', payload });
+    expect(before.statusCode).toBe(201);
+    expect(before.json().data.verdict).toBe('insufficient-evidence');
+    expect(before.json().data.dataProvenance.completeness.inProgressCandles).toBe(1);
+
+    clock.mockReturnValue(close);
+    const atClose = await app.inject({ method: 'POST', url: '/api/v1/backtests', payload });
+    expect(atClose.statusCode).toBe(201);
+    expect(atClose.json().data.verdict).toBe('out-of-sample-profitable');
+    expect(atClose.json().data.dataProvenance.completeness.inProgressCandles).toBe(0);
+  });
+
+  it('does not downgrade profitability for explicitly incomplete candles outside the requested range', async () => {
+    const original = backtesting.runBacktest;
+    vi.spyOn(backtesting, 'runBacktest').mockImplementation((input) => ({
+      ...original(input),
+      verdict: 'out-of-sample-profitable',
+    }));
+    const data = candles().map((candle, index) => ({ ...candle, complete: index !== 100 }));
+    const { app } = await makeServer(fakeMarketData(data));
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
+    expect(response.statusCode).toBe(201);
+    expect(response.json().data.verdict).toBe('out-of-sample-profitable');
+    expect(response.json().data.dataProvenance.completeness.incompleteCandles).toBe(0);
+  });
+
+  it('also marks an unprofitable verdict insufficient when the data is unsuitable', async () => {
+    const original = backtesting.runBacktest;
+    vi.spyOn(backtesting, 'runBacktest').mockImplementation((input) => ({
+      ...original(input),
+      verdict: 'out-of-sample-not-profitable',
+    }));
+    const { app } = await makeServer(fakeMarketData(candles(), { proxy: true }));
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
+    expect(response.statusCode).toBe(201);
+    expect(response.json().data.verdict).toBe('insufficient-evidence');
+  });
+
+  it('preserves a stored historical profitable verdict without rewriting provenance', async () => {
+    const { app, database } = await makeServer();
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
+    const run = created.json().data;
+    run.verdict = 'out-of-sample-profitable';
+    run.dataProvenance.proxy = true;
+    delete run.dataProvenance.selectedRange;
+    delete run.dataProvenance.assessedAt;
+    delete run.dataProvenance.completeness.inProgressCandles;
+    database.collection('backtest_runs').docs[0] = run;
+    const detail = await app.inject({ method: 'GET', url: `/api/v1/backtests/${run.runId}` });
+    const list = await app.inject({ method: 'GET', url: '/api/v1/backtests' });
+    expect(detail.json().data.verdict).toBe('out-of-sample-profitable');
+    expect(list.json().data.runs[0].verdict).toBe('out-of-sample-profitable');
+    expect(database.collection('backtest_runs').docs[0]).toEqual(run);
+  });
+
+  it.each(['missing', 'null'])(
+    'qualifies legacy profitable results with %s provenance without rewriting them',
+    async (provenance) => {
+      const { app, database } = await makeServer();
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/v1/backtests',
+        payload: request,
+      });
+      const stored = database.collection('backtest_runs').docs[0]!;
+      if (provenance === 'missing') delete stored.dataProvenance;
+      else stored.dataProvenance = null;
+      stored.verdict = 'out-of-sample-profitable';
+      stored.warnings = ['Original warning'];
+      const original = structuredClone(stored);
+      const runId = created.json().data.runId;
+
+      const detail = await app.inject({ method: 'GET', url: `/api/v1/backtests/${runId}` });
+      const list = await app.inject({ method: 'GET', url: '/api/v1/backtests' });
+
+      expect(detail.statusCode).toBe(200);
+      expect(list.statusCode).toBe(200);
+      for (const result of [detail.json().data, list.json().data.runs[0]]) {
+        expect(result.verdict).toBe('insufficient-evidence');
+        expect(result.warnings).toContain(
+          'Candle data provenance is missing; rerun this backtest before relying on its verdict.',
+        );
+        expect(result.warnings).toContain('Original warning');
+        expect(result.metrics).toEqual(original.metrics);
+      }
+      expect(database.collection('backtest_runs').docs[0]).toEqual(original);
+    },
+  );
+
+  it('preserves both warnings when a legacy run has an older engine and no provenance', async () => {
+    const { app, database } = await makeServer();
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
+    const run = created.json().data;
+    delete run.dataProvenance;
+    delete run.engineVersion;
+    run.verdict = 'out-of-sample-profitable';
+    run.warnings = ['Original warning'];
+    database.collection('backtest_runs').docs[0] = structuredClone(run);
+
+    const detail = await app.inject({ method: 'GET', url: `/api/v1/backtests/${run.runId}` });
+    const list = await app.inject({ method: 'GET', url: '/api/v1/backtests' });
+    for (const result of [detail.json().data, list.json().data.runs[0]]) {
+      expect(result.verdict).toBe('insufficient-evidence');
+      expect(result.warnings.join(' ')).toContain('older backtest engine');
+      expect(result.warnings.join(' ')).toContain('provenance is missing');
+      expect(result.warnings).toContain('Original warning');
+    }
+    expect(database.collection('backtest_runs').docs[0]).toEqual(run);
+  });
+
+  it('keeps new safe profitable runs unchanged on detail and listing', async () => {
+    const original = backtesting.runBacktest;
+    vi.spyOn(backtesting, 'runBacktest').mockImplementation((input) => ({
+      ...original(input),
+      verdict: 'out-of-sample-profitable',
+    }));
+    const { app } = await makeServer();
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
+    const run = created.json().data;
+    expect(run.verdict).toBe('out-of-sample-profitable');
+    const detail = await app.inject({ method: 'GET', url: `/api/v1/backtests/${run.runId}` });
+    const list = await app.inject({ method: 'GET', url: '/api/v1/backtests' });
+    expect(detail.json().data.verdict).toBe('out-of-sample-profitable');
+    expect(detail.json().data.warnings).toEqual(run.warnings);
+    expect(list.json().data.runs[0].verdict).toBe('out-of-sample-profitable');
+    expect(list.json().data.runs[0]).not.toHaveProperty('warnings');
+  });
+
+  it('serves runs with older provenance without inventing a selected range', async () => {
+    const { app, database } = await makeServer();
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
+    const run = created.json().data;
+    delete run.dataProvenance.selectedRange;
+    database.collection('backtest_runs').docs[0] = run;
+
+    const detail = await app.inject({ method: 'GET', url: `/api/v1/backtests/${run.runId}` });
+    const list = await app.inject({ method: 'GET', url: '/api/v1/backtests' });
+    expect(detail.json().data.dataProvenance).toEqual(run.dataProvenance);
+    expect(list.json().data.runs[0].dataProvenance).toEqual(run.dataProvenance);
+    expect(database.collection('backtest_runs').docs[0]).toEqual(run);
   });
 
   it('produces the same input hash for the same stored configuration', async () => {
@@ -212,7 +802,11 @@ describe('backtest API', () => {
 
   it('does not present older split verdicts as reliable without rewriting stored runs', async () => {
     const { app, database } = await makeServer();
-    const created = await app.inject({ method: 'POST', url: '/api/v1/backtests', payload: request });
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/backtests',
+      payload: request,
+    });
     expect(created.statusCode).toBe(201);
     const { engineVersion: _engineVersion, ...original } = created.json().data;
     const run = {
