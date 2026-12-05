@@ -9,6 +9,13 @@ external services or ordinary report history. Render all text as untrusted data,
 not instructions. The caller must enforce local-only access, CSRF, request-body
 limits and response/cache protections.
 
+The private HTTP upload route currently rejects PDF and image submissions with
+`AGGREGATE_LIMIT_UNAVAILABLE` before invoking this core. Plain text and CSV
+uploads and existing documents remain available. This route-level guard is
+necessary because the core's per-process limits do not contain the aggregate
+resource use of a process tree. Any other caller must enforce the same
+restriction until aggregate containment is implemented and verified.
+
 ## Contract
 
 `KnowledgeCore.open(absoluteDirectory, options?)` creates/checks a private root.
@@ -127,7 +134,8 @@ after a rename or deletion; check state before retrying. Submission retries are
 not idempotent and can create duplicates. Deletion removes the current record,
 not backup copies.
 
-PDF/OCR execution requires `/usr/bin/bwrap`, `/usr/bin/prlimit`, working Linux
+The core's PDF/OCR execution path (not available through the private HTTP route)
+requires `/usr/bin/bwrap`, `/usr/bin/prlimit`, working Linux
 namespaces and the specified local executable. `prlimit` applies a 512 MiB
 address-space hard and soft limit and disables core dumps before starting the
 sandbox. Missing `prlimit` gives `RESOURCE_LIMIT_UNAVAILABLE`. Bubblewrap creates isolated network and process

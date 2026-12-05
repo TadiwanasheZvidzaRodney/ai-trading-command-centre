@@ -3,9 +3,12 @@
 import type {
   BacktestConfig,
   BacktestTrade,
+  Candle,
+  CandleGap,
   CalendarFeed,
   CandleSeries,
   CandleSnapshot,
+  DataQuality,
   EquityPoint,
   Impact,
   Instrument,
@@ -643,6 +646,7 @@ export interface BacktestStrategySummary {
   name: string;
   description: string;
   warmupBars: number;
+  implementationVersion?: string;
 }
 
 export interface BacktestSplitMetrics {
@@ -661,10 +665,68 @@ export interface BacktestRunSummary {
   metrics: PerformanceMetrics;
   verdict: BacktestVerdict;
   candleCount: number;
+  dataProvenance?: BacktestDataProvenance;
+  reproducibility?: { verified: boolean; reason?: string };
+  warnings?: string[];
+}
+
+export interface BacktestDataProvenance {
+  provider: ProviderInfo;
+  requestedRange: { from: string; to: string };
+  sourceRange: { from: string; to: string };
+  selectedRange: { from: string | null; to: string | null };
+  assessedAt: string;
+  quality: DataQuality;
+  proxy: boolean;
+  proxyFor?: InstrumentSymbol;
+  gaps: CandleGap[];
+  completeness: {
+    totalCandles: number;
+    completeCandles: number;
+    incompleteCandles: number;
+    unspecifiedCandles: number;
+    inProgressCandles: number;
+  };
+}
+
+export interface BacktestDataset {
+  version: 1;
+  candles: Candle[];
+  source: {
+    instrument: InstrumentSymbol;
+    timeframe: Timeframe;
+    fetchedAt: string;
+    cached: boolean;
+    duplicatesRemoved: number;
+    notes: string[];
+  };
+  provenance: BacktestDataProvenance;
+  assessment: { warnings: string[]; unsuitable: boolean };
+  digest: string;
 }
 
 export interface BacktestRunDetail extends BacktestRunSummary {
+  engineVersion?: number;
   accountingVersion?: number;
+  strategy: {
+    id: string;
+    name: string;
+    implementationVersion?: string;
+    warmupBars?: number;
+  };
+  assumptions?: {
+    fillModel: string;
+    instrument: {
+      contractSize: number;
+      pipSize: number;
+      pricePrecision: number;
+      minLot: number;
+      maxLot: number;
+      lotStep: number;
+    };
+  };
+  dataProvenance?: BacktestDataProvenance;
+  dataset?: BacktestDataset;
   trades: BacktestTrade[];
   equityCurve: EquityPoint[];
   warnings: string[];

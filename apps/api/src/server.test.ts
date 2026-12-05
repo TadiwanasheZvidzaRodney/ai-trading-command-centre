@@ -63,6 +63,25 @@ describe('API foundation', () => {
     expect(response.headers['access-control-allow-origin']).toBe('http://localhost:3001');
   });
 
+  it('only authorizes the configured browser origin for credentialed login preflights', async () => {
+    const app = await makeServer({ WEB_URL: 'http://localhost:3001' });
+    const preflight = (origin: string) => app.inject({
+      method: 'OPTIONS',
+      url: '/api/v1/auth/login',
+      headers: {
+        origin,
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'content-type',
+      },
+    });
+    const trusted = await preflight('http://localhost:3001');
+    expect(trusted.statusCode).toBe(204);
+    expect(trusted.headers['access-control-allow-origin']).toBe('http://localhost:3001');
+    expect(trusted.headers['access-control-allow-credentials']).toBe('true');
+    const untrusted = await preflight('http://localhost:3000');
+    expect(untrusted.headers['access-control-allow-origin']).not.toBe('http://localhost:3000');
+  });
+
   describe('private listener foundation', () => {
     it('does not open a private listener when the feature is disabled', async () => {
       expect(startPrivateListener).toBeTypeOf('function');

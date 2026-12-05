@@ -16,6 +16,83 @@ not proof of continuous access, data licensing, absence of delay, or profitabili
 The calendar reported two unclassified `ALL` rows, so event-risk coverage remained
 unavailable; a subsequent direct feed request returned HTTP 429.
 
+On 2026-12-05, a bounded community-feed request returned two global `All`
+rows for OPEC meetings. Forex Factory's calendar metadata labels the matching
+events worldwide, all-day and time-masked. The application displays global
+rows for all supported instruments, but treats their timing and relevance as
+unverified and keeps paper event-risk coverage unavailable. The observed
+metadata does not establish that the feed contains every relevant event.
+
+On 2026-12-05 at approximately 15:22 UTC, one local batch request returned
+OANDA practice quotes for all three instruments, observed at approximately
+21:59 UTC on December 4 and explicitly marked stale (about 17 hours old).
+One uncached Twelve Data hourly candle request per instrument returned 200
+records, labelled reference and non-proxy by the application. These labels
+do not independently verify freshness, completeness, delay or licensing.
+No model request was made because the quote freshness gate did not pass. This
+check used existing credentials; actual provider charges, remaining quota and
+ongoing entitlements were not independently verified.
+
+On 2026-12-05 at approximately 17:05 UTC, one local news request returned one
+requested headline and six source statuses reported as `ok`, with no skipped
+rows or feed error. This is a point-in-time application observation, not an
+independent verification of each source's terms, completeness or accuracy.
+
+A bounded alternative-source review found no single verified free replacement:
+the [Federal Reserve calendar](https://www.federalreserve.gov/newsevents/calendar.htm)
+covers Fed events; the [Eurostat calendar](https://ec.europa.eu/eurostat/news/release-calendar)
+covers Eurostat releases and its data-specific reuse and machine interface were
+not established; the [ONS calendar](https://www.ons.gov.uk/releasecalendar)
+covers ONS releases and links to the
+[Open Government Licence](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)
+for covered material. BLS calendar and developer pages returned 403. These
+sources do not independently establish complete USD/EUR/GBP and global event
+coverage. No adapter or paid subscription was added.
+
+Another free-source review on 2026-12-05 found accessible calendars that are
+useful as partial references, but not a complete replacement for the event-risk
+gate:
+
+- [ONS iCalendar](https://www.ons.gov.uk/calendar/releasecalendar) contains
+  timed UK statistical releases, but does not cover all Bank of England events.
+  [ONS terms](https://www.ons.gov.uk/help/terms-conditions) generally place
+  content under the Open Government Licence, subject to exceptions. Its
+  [automation guidance](https://developer.ons.gov.uk/bots/) documents rate
+  limits, identifying user agents and `Retry-After`.
+- [BEA iCalendar](https://www.bea.gov/news/schedule/ics/online-calendar-subscription.ics)
+  contains timed US BEA releases, not all US events. BEA provides
+  [citation guidance](https://www.bea.gov/help/guidelines-for-citing-bea);
+  calendar-specific reuse and polling limits were not established.
+- [Eurostat iCalendar](https://ec.europa.eu/eurostat/o/calendars/eventsIcal?theme=0&category=0)
+  was accessible, but sampled events were date-only. It does not cover all
+  ECB and national releases. [Reuse terms](https://ec.europa.eu/eurostat/help/copyright-notice)
+  require attribution and have exceptions.
+
+Federal Reserve, ECB and Bank of England pages can provide additional partial
+cross-checks; their available formats, exact timing and automation terms were
+not all established. BLS and OPEC pages returned 403 during the review. No
+complete, freely accessible USD/EUR/GBP and global event set was verified, so
+no source was promoted to complete coverage and paper risk remains fail-closed.
+
+### Licensed calendar candidates
+
+Public documentation reviewed on 2026-12-05 identifies candidates, not a
+verified complete feed. No trial, account or subscription was purchased.
+Prices and quotas can change and must be reconfirmed before any purchase.
+
+| Candidate | Published information | Key open questions |
+|---|---|---|
+| [Finance Calendar](https://www.financecalendar.com/pricing/) | Starter advertises US$4.99/month for personal and internal use, 250 requests/day and 5,000/month, with filtering across 15 currencies. Its [Free Developer](https://www.financecalendar.com/api/terms/#free-developer-schedule-access) schedule-only tier requires an approved key, allows 10 successful responses/day and 100/month, and has a seven-day window, at most three country filters and 20 records per response with truncation reported. | Whether either tier covers all required global and central-bank events, timely updates and source-specific reuse. Free-tier truncation and quotas may prevent complete coverage; its different schema must be evaluated separately. The paid tier's 92-day query limit is not a guarantee of future coverage. |
+| [Econoday](https://www.econoday.com/enterprise/global-economic-data/) | Advertises US and global releases, central-bank events, event times and coverage of 18+ countries and regions. | Pricing, quotas, license terms, forward horizon and completeness require confirmation. |
+| [FXStreet](https://docs.fxstreet.com/api/calendar/) | Documents authenticated event and occurrence APIs and calendar update webhooks. | Pricing, quotas, permitted use, coverage and forward horizon require confirmation. |
+| [Trading Economics](https://docs.tradingeconomics.com/economic_calendar/schema/) | Documents UTC event times, timing-precision flags and source/update fields. | Plan pricing, quotas, permitted use, forward horizon and completeness require confirmation. |
+
+Before promoting any feed to the paper-risk gate, define the required event
+universe and compare its event identities, UTC times, revisions and omissions
+against official publisher schedules over multiple weeks. Confirm licensing,
+quota and freshness commitments. Such sampling supports only the tested scope
+and period; it cannot prove global completeness.
+
 ## 1. Requirements
 
 A market-data provider must supply:

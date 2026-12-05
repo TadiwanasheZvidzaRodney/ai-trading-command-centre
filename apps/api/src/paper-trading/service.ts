@@ -972,6 +972,7 @@ export class PaperTradingService {
     unrealizedPnL: number;
   }> {
     let total = 0;
+    const marked: Doc[] = [];
     for (const position of open) {
       const instrument = position.instrument as InstrumentSymbol;
       const quote = quoteMap.get(instrument);
@@ -988,7 +989,6 @@ export class PaperTradingService {
         currentPrice,
         numberOrZero(position.quantity),
       );
-      total += pnl.pnl;
       position.currentPrice = currentPrice;
       position.unrealizedPnL = pnl.pnl;
       position.unrealizedPnLPct = pnl.pct;
@@ -998,8 +998,8 @@ export class PaperTradingService {
       position.valuationReason = valuationStale
         ? (quote?.rejectionReason ?? 'Server quote unavailable')
         : null;
-      await this.positions.updateOne(
-        { positionId: position.positionId },
+      const update = await this.positions.updateOne(
+        { positionId: position.positionId, status: 'open' },
         {
           $set: {
             currentPrice,
@@ -1012,9 +1012,13 @@ export class PaperTradingService {
         },
         { session },
       );
+      if (update.matchedCount > 0) {
+        total += pnl.pnl;
+        marked.push(position);
+      }
     }
 
-    return { positions: open, unrealizedPnL: round(total) };
+    return { positions: marked, unrealizedPnL: round(total) };
   }
 
   async evaluateTriggers(): Promise<{
@@ -1060,7 +1064,7 @@ export class PaperTradingService {
       if (!reason) continue;
 
       const result = await this.closeAtQuote(position, quote, reason);
-      if (result) {
+      if (result.newlyClosed) {
         closed.push({
           positionId: result.trade.positionId as string,
           instrument,
@@ -1088,25 +1092,26 @@ export class PaperTradingService {
     if (position.status !== 'open')
       throw new AppError(409, 'CONFLICT', 'Position is already closing');
 
-    return this.closeAtQuote(
+    const { position: closedPosition, trade } = await this.closeAtQuote(
       position,
       await this.getQuote(position.instrument as InstrumentSymbol),
       options.reason,
     );
+    return { position: closedPosition, trade };
   }
 
   private async closeAtQuote(
     position: Doc,
     context: QuoteContext,
     reason: 'manual' | 'stop' | 'target',
-  ): Promise<{ position: Doc; trade: Doc }> {
+  ): Promise<{ position: Doc; trade: Doc; newlyClosed: boolean }> {
     const positionId = String(position.positionId);
     return withPaperTransaction(this.db, async (session) => {
       const current = await this.positions.findOne({ positionId }, { session });
       if (!current) throw new Error('NOT_FOUND');
       if (current.status === 'closed') {
         const previousTrade = await this.trades.findOne({ positionId }, { session });
-        if (previousTrade) return { position: current, trade: previousTrade };
+        if (previousTrade) return { position: current, trade: previousTrade, newlyClosed: false };
         throw new AppError(503, 'LIFECYCLE_INCOMPLETE', 'Closed position is missing its trade');
       }
       if (current.status !== 'open')
@@ -1210,7 +1215,7 @@ export class PaperTradingService {
       );
       const persistedTrade = await this.trades.findOne({ positionId }, { session });
 
-      return { position: updatedPosition, trade: persistedTrade ?? trade };
+      return { position: updatedPosition, trade: persistedTrade ?? trade, newlyClosed: true };
     });
   }
 

@@ -71,6 +71,31 @@ describe('Forex Factory parser', () => {
     expect(euro?.forecast).toBeNull();
   });
 
+  it('preserves global events but marks their risk coverage as unverified', () => {
+    const parsed = parseForexFactory(
+      [
+        {
+          title: 'OPEC-JMMC Meetings',
+          country: 'All',
+          date: '2026-12-06T10:00:00Z',
+          impact: 'Medium',
+        },
+      ],
+      '2026-12-05T12:00:00.000Z',
+    );
+
+    expect(parsed.events).toHaveLength(1);
+    expect(parsed.events[0]).toMatchObject({
+      title: 'OPEC-JMMC Meetings',
+      currency: 'ALL',
+      country: 'WW',
+      impact: 'medium',
+      instruments: ['XAU/USD', 'EUR/USD', 'GBP/USD'],
+      note: expect.stringContaining('global'),
+    });
+    expect(parsed.skipped).toBe(1);
+  });
+
   it('counts malformed and unrecognized currency values instead of silently filtering them', () => {
     const rows = ['US D', 'US', 'USX', 'AUD'].map((country) => ({
       title: 'Release',

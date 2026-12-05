@@ -1,5 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { MongoClient } from 'mongodb';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { BSON, MongoClient } from 'mongodb';
 
 /**
  * Backup and restore drill for the AI trading command centre MongoDB.
@@ -53,27 +56,30 @@ export async function restoreSnapshot(
     if (docs.length > 0) {
       await db.collection(collName).insertMany(docs);
     }
-    counts[collName] = docs.length;
+    counts[collName] = await db.collection(collName).countDocuments();
   }
   return counts;
 }
 
 export async function runDrill(): Promise<DrillResult> {
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const backupDir = '/tmp/opencode/backup-drills';
-  mkdirSync(backupDir, { recursive: true });
-  const archivePath = `${backupDir}/backup-${sourceDb}-${timestamp}.json`;
-  const drillDb = `${sourceDb}_drill_${Date.now()}`;
+  const backupDir = mkdtempSync(path.join(tmpdir(), 'atc-backup-'));
+  const archivePath = path.join(backupDir, `backup-${sourceDb}-${timestamp}.json`);
+  const drillDb = `atc_drill_${randomUUID().replaceAll('-', '')}`;
 
   const client = new MongoClient(uri);
   await client.connect();
 
   try {
     const { snapshot, counts: sourceCounts } = await snapshotDatabase(client, sourceDb);
-    writeFileSync(archivePath, JSON.stringify(snapshot, null, 2), 'utf8');
+    writeFileSync(archivePath, BSON.EJSON.stringify(snapshot, null, 2, { relaxed: false }), {
+      encoding: 'utf8',
+      mode: 0o600,
+      flag: 'wx',
+    });
 
     // Read back and restore to drill DB
-    const loadedSnapshot = JSON.parse(readFileSync(archivePath, 'utf8')) as Record<
+    const loadedSnapshot = BSON.EJSON.parse(readFileSync(archivePath, 'utf8'), { relaxed: false }) as Record<
       string,
       unknown[]
     >;

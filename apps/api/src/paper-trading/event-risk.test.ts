@@ -136,6 +136,56 @@ describe('PaperTradingService.eventRisk', () => {
     expect(risk.approved).toBe(false);
   });
 
+  it('fails closed on a global event whose timing or relevance is not verified', async () => {
+    const calendar = new CalendarService({
+      env: { CALENDAR_POLL_MINUTES: 60 },
+      now: () => now,
+      fetch: (async () =>
+        new Response(
+          JSON.stringify([
+            {
+              title: 'Global policy event',
+              country: 'All',
+              date: '2026-11-30T12:10:00.000Z',
+              impact: 'High',
+            },
+          ]),
+          { status: 200 },
+        )) as typeof fetch,
+    });
+    const paper = service(feed(), now, calendar);
+
+    const assessments = await Promise.all(
+      (['EUR/USD', 'GBP/USD', 'XAU/USD'] as const).map((instrument) =>
+        paper.eventRisk(instrument),
+      ),
+    );
+
+    expect(assessments).toEqual([
+      { available: false, minutesUntilNext: null },
+      { available: false, minutesUntilNext: null },
+      { available: false, minutesUntilNext: null },
+    ]);
+    const risk = evaluateRisk({
+      instrument: 'EUR/USD',
+      side: 'buy',
+      entry: 1.05,
+      stop: 1.04,
+      target: 1.065,
+      quantityLots: 0.1,
+      equity: 10_000,
+      dailyPnL: 0,
+      openPositions: [],
+      openOrders: [],
+      spreadPips: 1,
+      nextHighImpactMinutes: assessments[0]!.minutesUntilNext,
+      eventDataAvailable: assessments[0]!.available,
+      killSwitch: { enabled: false },
+      riskConfig: DEFAULT_RISK_CONFIG,
+    });
+    expect(risk).toMatchObject({ approved: false, code: 'EVENT_DATA_UNAVAILABLE' });
+  });
+
   it('blocks risk when the real calendar parser encounters a malformed currency alongside valid events', async () => {
     const calendar = new CalendarService({
       env: { CALENDAR_POLL_MINUTES: 60 },

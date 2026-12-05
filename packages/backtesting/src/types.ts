@@ -1,7 +1,6 @@
 import type {
   BacktestConfig,
   BacktestResult,
-  BacktestTrade,
   Candle,
   OrderSide,
   PerformanceMetrics,
@@ -37,6 +36,8 @@ export interface StrategyContext {
 
 export interface BacktestStrategy {
   id: string;
+  /** Bump whenever strategy behavior or parameters change. */
+  implementationVersion: string;
   name: string;
   description: string;
   /** Number of bars required before the strategy can emit a signal. */
@@ -47,9 +48,7 @@ export interface BacktestStrategy {
 export type BacktestSplitName = 'development' | 'validation' | 'outOfSample';
 
 export type BacktestVerdict =
-  | 'insufficient-evidence'
-  | 'out-of-sample-profitable'
-  | 'out-of-sample-not-profitable';
+  'insufficient-evidence' | 'out-of-sample-profitable' | 'out-of-sample-not-profitable';
 
 export interface BacktestSplitMetrics {
   development: PerformanceMetrics;
@@ -66,7 +65,19 @@ export interface BacktestSplit {
 export interface BacktestRun extends Omit<BacktestResult, 'split'> {
   id: string;
   engineVersion: number;
-  strategy: { id: string; name: string };
+  reproducibility: { verified: false; reason: string };
+  strategy: { id: string; name: string; implementationVersion: string; warmupBars: number };
+  assumptions: {
+    fillModel: string;
+    instrument: {
+      contractSize: number;
+      pipSize: number;
+      pricePrecision: number;
+      minLot: number;
+      maxLot: number;
+      lotStep: number;
+    };
+  };
   candleCount: number;
   split: BacktestSplit;
   splitMetrics: BacktestSplitMetrics;

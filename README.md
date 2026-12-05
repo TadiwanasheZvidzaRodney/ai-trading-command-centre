@@ -16,8 +16,8 @@ A personal, evidence-first trading research and execution workspace for **XAU/US
 - **Deterministic Risk Engine:** Server-side rule validation calculating position sizes from contract specifications, enforcing maximum daily loss, per-trade risk percentage, maximum leverage, minimum reward-to-risk (R:R), correlation caps, and an instant kill switch.
 - **Database-Backed Paper Trading:** Idempotent order placement (`idempotencyKey`), immediate market order execution with adverse slippage and commissions, trailing stop/target tracking, live mark-to-market valuations, and account state reconciliation.
 - **Trade Journal & Analytics:** Detailed trade review logging gross P&L, fees/commissions, net P&L, R-multiple outcomes, win rates, and profit factors.
-- **Event-Driven Backtesting:** Historical strategy simulation with next-bar open fills, stop-first intrabar exit handling, causal indicator series, and 60/20/20 development/validation/out-of-sample data splits. Rejects profitability claims without out-of-sample proof.
-- **Production Hardening:** Session authentication with secure `HttpOnly` cookies, double-submit CSRF tokens, strict rate limits, Helmet security headers, structured Pino logging with credential redaction, audit logging, and automated backup/restore verification drills.
+- **Event-Driven Backtesting:** Historical strategy simulation with next-bar open fills, stop-first intrabar exit handling, causal indicator series, and retrospective 60/20/20 data splits. Results do not prove a future edge. Candle snapshots are retained for new runs, but replay and implementation reproducibility remain unavailable until strategy and dependency identities are verified.
+- **Operational safeguards:** Session authentication with `HttpOnly` cookies, double-submit CSRF tokens, rate limits, Helmet security headers, structured Pino logging with credential redaction, audit logging, and a limited document backup/restore drill.
 
 Paper trading and backtests share a [versioned accounting model](docs/accounting-model.md):
 commissions are charged per side, spread/slippage are embedded in fills, and cash
@@ -143,6 +143,15 @@ are required. The local machine and its configured account are the trust
 boundary: other processes running as the same OS user are not isolated.
 If `PORT` is set, it overrides `API_PORT` and must match the port in `API_URL`.
 
+The application's sign-in username and password are configured separately from
+MongoDB credentials. If the login page reports that authentication is disabled,
+the running API has not been configured for session sign-in. Complete the
+interactive setup above and restart the API from the terminal that owns it.
+If the page cannot reach authentication, verify the browser address matches
+`WEB_URL` exactly, including port: `localhost:3000` and `localhost:3001` are
+different browser origins. Do not add a different application's origin merely to
+silence a CORS error.
+
 Uploads require rights acknowledgement and review before retrieval; search and
 user-reviewed report outcomes stay local and are not sent to GPT or stored in
 ordinary report history. Original files, extracted text and reviews are stored
@@ -152,11 +161,17 @@ erasure. Changing the configured username creates a separate library; changing
 the password for the same username retains the library but invalidates sessions.
 Legacy sessions must sign in again.
 
-Text and CSV are processed locally. PDF and image extraction additionally
-require local `pdftotext` or `tesseract`, Bubblewrap, `prlimit` and working
-Linux namespaces; missing tools or an unavailable sandbox produce explicit
-errors, with no remote or unsandboxed fallback. OCR can be inaccurate and must
-be reviewed. See [private knowledge operations](apps/api/src/knowledge/README.md)
+To disable the private listener without deleting library files, set
+`PRIVATE_KNOWLEDGE_ENABLED=false` and restart the API. Returning to
+`AUTH_MODE=disabled` also disables private access; do not expose that
+development configuration to other hosts. Keep the configured username and
+protected MongoDB and private-library backups if you intend to restore access.
+Changing the username creates a different owner rather than migrating records.
+
+Text and CSV are processed locally. PDF and image uploads are temporarily
+disabled because aggregate process-tree resource containment has not been
+verified; use a plain text or CSV version instead. Previously stored documents
+remain accessible. See [private knowledge operations](apps/api/src/knowledge/README.md)
 for limits, storage recovery and security boundaries.
 
 #### Configure OpenAI for Copilot
@@ -257,7 +272,7 @@ Once running locally, the following pages are accessible:
 - **Planner (`/planner`):** Position size calculation and pre-trade risk constraint validation.
 - **Paper Trading (`/paper`):** Simulated execution dashboard with kill-switch toggle, manual stop/target evaluator, and open order/position monitors.
 - **Trade Journal (`/journal`):** Closed trade history, performance analytics (expectancy, profit factor, drawdown), and trade review notes.
-- **Backtesting (`/backtests`):** Historical strategy evaluation, equity curve visualization, and out-of-sample performance verification.
+- **Backtesting (`/backtests`):** Historical strategy evaluation, equity curve visualization, and descriptive retrospective split metrics.
 - **Calendar (`/calendar`):** High-impact economic news releases with event blackout tracking.
 - **News (`/news`):** Financial headlines with automated currency relevance tagging.
 - **Tasks (`/tasks`):** Operational checklist and trade preparation task manager.
@@ -274,7 +289,7 @@ Once running locally, the following pages are accessible:
   ```bash
   npm run auth:hash -- --deploy-file
   ```
-- **Disaster Recovery Drill:** Test MongoDB backup creation, snapshot extraction, drill database restoration, and verification:
+- **Document Restore Drill:** Exercise MongoDB document extraction and restored collection counts; this is not a complete or point-in-time backup, and excludes private knowledge files:
   ```bash
   npm run drill:backup
   ```

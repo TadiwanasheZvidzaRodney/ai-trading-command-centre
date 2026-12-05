@@ -158,7 +158,7 @@ export class CalendarService {
       });
       const error =
         parsed.skipped > 0
-          ? `Calendar feed incomplete: ${parsed.skipped} row(s) could not be classified; event-risk coverage is unavailable.`
+          ? `Calendar feed incomplete: ${parsed.skipped} row(s) require classification or verification; event-risk coverage is unavailable.`
           : events.length === 0
             ? 'Calendar feed has no supported events; current-week coverage cannot be verified.'
             : null;

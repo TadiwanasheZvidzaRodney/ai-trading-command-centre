@@ -158,6 +158,7 @@ describe('private listener adapter', () => {
     ['TOOL_UNAVAILABLE', 'toolUnavailable', /pdftotext.*Tesseract.*plain text/i],
     ['SANDBOX_UNAVAILABLE', 'sandboxUnavailable', /Bubblewrap.*Linux user namespace.*plain text/i],
     ['RESOURCE_LIMIT_UNAVAILABLE', 'resourceLimitUnavailable', /resource limiter.*prlimit.*installed and executable.*plain text/i],
+    ['AGGREGATE_LIMIT_UNAVAILABLE', 'aggregateLimitUnavailable', /PDF.*image.*temporarily unavailable.*plain text/i],
   ])('shows distinct setup guidance for %s without exposing diagnostics', async (code, kind, guidance) => {
     const { api, fetcher } = setup();
     const diagnostic = '/private/path/never-show-this.pdf';

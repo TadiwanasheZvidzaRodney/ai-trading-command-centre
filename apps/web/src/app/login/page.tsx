@@ -21,10 +21,41 @@ export default function LoginPage() {
       await api.post('/api/v1/auth/login', { username, password });
       window.location.assign('/');
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Sign-in failed. Try again.');
+      setError(
+        caught instanceof ApiError
+          ? caught.message
+          : caught instanceof TypeError
+            ? 'Cannot reach the authentication service. Check the API and configured web address.'
+            : 'Sign-in failed unexpectedly. Try again.',
+      );
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (!auth.data) {
+    return (
+      <div className="login-wrap">
+        <div className="card login-card">
+          <div className="card-body">
+            {auth.error ? (
+              <div role="alert">
+                <h2 className="page-title">Authentication unavailable</h2>
+                <p className="error-text">
+                  Unable to check the authentication service. Check that the API is running and
+                  that you opened the configured web address.
+                </p>
+                <button className="btn btn-primary" type="button" onClick={() => void auth.mutate()}>
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <p role="status" className="muted">Checking authentication...</p>
+            )}
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (auth.data?.mode === 'disabled') {
@@ -97,7 +128,7 @@ export default function LoginPage() {
                 required
               />
             </div>
-            {error && <p className="error-text">{error}</p>}
+            {error && <p className="error-text" role="alert">{error}</p>}
             <button className="btn btn-primary" type="submit" disabled={submitting}>
               <LockKeyhole size={14} />
               {submitting ? 'Signing in…' : 'Sign in'}

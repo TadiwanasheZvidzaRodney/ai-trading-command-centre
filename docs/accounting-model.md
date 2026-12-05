@@ -76,6 +76,28 @@ or futures-proxy feed is executable. Both ordinary and end-of-data exits use
 the same settlement function. The accounting version is part of the input hash
 so corrected runs cannot collide with old run identifiers.
 
+Backtest engine version 3 checks long exits against modeled bid and short exits
+against modeled ask, including gap and stop-first assumptions. The prior engine
+checked triggers against midpoint candles; its stored results remain readable,
+but their verdict is downgraded to insufficient evidence. Candle OHLC cannot
+establish intrabar order or actual liquidity, spread changes or executable fills.
+
+New runs retain selected candles, a dataset digest, source assessment and
+explicit cost and instrument assumptions. This is not yet a reproducible
+implementation: the built-in strategy and its dependencies lack a verified
+implementation digest. Replay therefore remains unavailable, even when candles
+were retained; a version label or input hash does not establish code identity.
+Legacy runs without retained inputs also cannot be replayed. A retrospective
+split is not a prospectively frozen holdout and cannot prove an edge.
+
+Pinned runs are capped at 5,000 candles and 12 MiB per run, with an aggregate
+limit of 1,000 runs and 512 MiB. Capacity and run insertion use MongoDB
+transactions; store and restore the `backtest_capacity` collection together
+with `backtest_runs`. If commit outcome is unknown, check the reported run ID
+before retrying. Failed reservations from earlier development versions are
+not automatically reconciled; do not edit the counter without an audited
+recovery procedure.
+
 Split metrics attribute a closed trade's complete net P&L, including both
 commissions, to the period in which it exits. Their starting and ending equity
 therefore describe a closed-trade curve, not marked equity or exact cash at a

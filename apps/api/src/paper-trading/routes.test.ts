@@ -14,8 +14,9 @@ import {
 import { runBacktest } from '@atc/backtesting';
 import { PaperTradingEngine } from '../../../../packages/paper-trading/src/engine/index.js';
 import { PaperTradingService } from './service.js';
+import { startPaperTradingScheduler } from './scheduler.js';
 import type { Db } from 'mongodb';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildServer } from '../server.js';
 
 type Doc = Record<string, unknown>;
@@ -449,6 +450,7 @@ describe('accounting parity across paper services and backtests', () => {
           now,
           strategy: {
             id: 'parity',
+            implementationVersion: '1',
             name: 'Parity',
             description: 'One deterministic signal',
             warmupBars: 1,
@@ -548,6 +550,14 @@ describe('accounting parity across paper services and backtests', () => {
 });
 
 describe('paper trading routes', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-30T12:00:00.000Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   it('reports cash, marked equity and entry fees separately while a position is open', async () => {
     const { app } = await makeServer();
     await app.inject({ method: 'POST', url: '/api/v1/paper-orders', payload: EUR_ORDER });
@@ -560,6 +570,286 @@ describe('paper trading routes', () => {
       realizedPnL: 0,
       unrealizedPnL: -1.08,
       totalPnL: -1.71,
+    });
+  });
+
+  describe('paper scheduler recovery and concurrent marking', () => {
+    let stopScheduler: (() => void) | undefined;
+
+    beforeEach(() => {
+      stopScheduler = undefined;
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+      vi.setSystemTime(new Date('2026-11-30T12:00:00.000Z'));
+    });
+
+    afterEach(() => {
+      stopScheduler?.();
+      stopScheduler = undefined;
+      vi.useRealTimers();
+    });
+
+    it('does not let an in-flight scheduler mark overwrite a manual close', async () => {
+      const db = createFakeDatabase();
+      const marketData = fakeMarketData();
+      const service = new PaperTradingService({
+        db: db.db,
+        env: createEnv({ ...baseEnv, PAPER_RISK_PER_TRADE_PCT: '2' }),
+        marketData,
+        calendar: fakeCalendar(),
+        now: () => new Date(),
+      });
+      const created = await service.createOrder({
+        ...EUR_ORDER,
+        idempotencyKey: 'mark-close-race-0001',
+        instrument: 'EUR/USD',
+        side: 'buy',
+        type: 'market',
+      });
+      const positionId = String(created.position!.positionId);
+      let quoteCall = 0;
+      vi.mocked(marketData.getQuotes).mockImplementation(async (instruments) => {
+        quoteCall += 1;
+        const quote = quoteCall === 1 ? { bid: 1.08, ask: 1.0801 } : { bid: 1.06, ask: 1.0601 };
+        return fakeMarketData(quote).getQuotes(instruments);
+      });
+
+      let signalMarkStarted!: () => void;
+      const markStarted = new Promise<void>((resolve) => {
+        signalMarkStarted = resolve;
+      });
+      let releaseMark!: () => void;
+      const markGate = new Promise<void>((resolve) => {
+        releaseMark = resolve;
+      });
+      const positions = db.collection('paper_positions');
+      const updateOne = positions.updateOne.bind(positions);
+      vi.spyOn(positions, 'updateOne').mockImplementation(async (filter, update, options) => {
+        const set = update.$set as Doc | undefined;
+        if (set && 'valuationStale' in set) {
+          signalMarkStarted();
+          await markGate;
+        }
+        return updateOne(filter, update, options);
+      });
+
+      const evaluating = service.evaluateTriggers();
+      await markStarted;
+      const manualClose = await service.closePosition(positionId, { reason: 'manual' });
+      expect(manualClose?.trade.closeReason).toBe('manual');
+      expect(Object.keys(manualClose!).sort()).toEqual(['position', 'trade']);
+      releaseMark();
+
+      const evaluation = await evaluating;
+      const persisted = await db.collection('paper_positions').findOne({ positionId });
+      expect(persisted).toMatchObject({
+        status: 'closed',
+        currentPrice: manualClose?.trade.exitPrice,
+        unrealizedPnL: 0,
+      });
+      expect(evaluation.closed).toEqual([]);
+      expect(await db.collection('paper_trades').countDocuments({ positionId })).toBe(1);
+    });
+
+    it.each([
+      ['target', 1.08, 1.0801],
+      ['stop', 1.039, 1.0391],
+    ] as const)(
+      'reports a concurrent %s close only in the evaluator that actually closed it',
+      async (reason, bid, ask) => {
+        const db = createFakeDatabase();
+        const marketData = fakeMarketData();
+        const service = new PaperTradingService({
+          db: db.db,
+          env: createEnv({ ...baseEnv, PAPER_RISK_PER_TRADE_PCT: '2' }),
+          marketData,
+          calendar: fakeCalendar(),
+          now: () => new Date(),
+        });
+        const created = await service.createOrder({
+          ...EUR_ORDER,
+          idempotencyKey: `concurrent-${reason}-0001`,
+          instrument: 'EUR/USD',
+          side: 'buy',
+          type: 'market',
+        });
+        const positionId = String(created.position!.positionId);
+        setQuote(marketData, bid, ask);
+        let signalStarted!: () => void;
+        const started = new Promise<void>((resolve) => {
+          signalStarted = resolve;
+        });
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const positions = db.collection('paper_positions');
+        const updateOne = positions.updateOne.bind(positions);
+        let first = true;
+        vi.spyOn(positions, 'updateOne').mockImplementation(async (filter, update, options) => {
+          if (first && update.$set && 'valuationStale' in (update.$set as Doc)) {
+            first = false;
+            signalStarted();
+            await gate;
+          }
+          return updateOne(filter, update, options);
+        });
+
+        const delayed = service.evaluateTriggers();
+        await started;
+        let winner;
+        try {
+          winner = await service.evaluateTriggers();
+        } finally {
+          release();
+        }
+        const loser = await delayed;
+        expect(winner.closed).toHaveLength(1);
+        expect(winner.closed[0]).toMatchObject({ positionId, reason });
+        expect(loser.closed).toEqual([]);
+        expect(await db.collection('paper_trades').countDocuments({ positionId })).toBe(1);
+        const retry = await service.closePosition(positionId, { reason: 'manual' });
+        expect(Object.keys(retry!).sort()).toEqual(['position', 'trade']);
+        expect(retry!.trade).toMatchObject({ positionId, closeReason: reason });
+      },
+    );
+
+    it('excludes a concurrently closed position from the returned mark total', async () => {
+      const db = createFakeDatabase();
+      const marketData = fakeMarketData();
+      const service = new PaperTradingService({
+        db: db.db,
+        env: createEnv({ ...baseEnv, PAPER_RISK_PER_TRADE_PCT: '2' }),
+        marketData,
+        calendar: fakeCalendar(),
+        now: () => new Date(),
+      });
+      const created = await service.createOrder({
+        ...EUR_ORDER,
+        idempotencyKey: 'mark-total-close-0001',
+        instrument: 'EUR/USD',
+        side: 'buy',
+        type: 'market',
+      });
+      const positionId = String(created.position!.positionId);
+      setQuote(marketData, 1.06, 1.0601);
+      let signalStarted!: () => void;
+      const started = new Promise<void>((resolve) => {
+        signalStarted = resolve;
+      });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const positions = db.collection('paper_positions');
+      const updateOne = positions.updateOne.bind(positions);
+      vi.spyOn(positions, 'updateOne').mockImplementation(async (filter, update, options) => {
+        if (update.$set && 'valuationStale' in (update.$set as Doc)) {
+          signalStarted();
+          await gate;
+        }
+        return updateOne(filter, update, options);
+      });
+
+      const marking = service.markToMarket();
+      await started;
+      try {
+        await service.closePosition(positionId, { reason: 'manual' });
+      } finally {
+        release();
+      }
+      expect(await marking).toEqual({ positions: [], unrealizedPnL: 0 });
+      expect((await service.getAccountState()).unrealizedPnL).toBe(0);
+    });
+
+    it('includes an open position in mark totals when its valuation is unchanged', async () => {
+      const db = createFakeDatabase();
+      const marketData = fakeMarketData();
+      const service = new PaperTradingService({
+        db: db.db,
+        env: createEnv({ ...baseEnv, PAPER_RISK_PER_TRADE_PCT: '2' }),
+        marketData,
+        calendar: fakeCalendar(),
+        now: () => new Date(),
+      });
+      const created = await service.createOrder({
+        ...EUR_ORDER,
+        idempotencyKey: 'unchanged-mark-0001',
+        instrument: 'EUR/USD',
+        side: 'buy',
+        type: 'market',
+      });
+      const positionId = String(created.position!.positionId);
+      setQuote(marketData, 1.06, 1.0601);
+      await service.markToMarket();
+
+      // The in-memory collection normally reports every match as modified.
+      // Mirror Mongo's no-op result only when the persisted fields are unchanged.
+      const positions = db.collection('paper_positions');
+      const updateOne = positions.updateOne.bind(positions);
+      vi.spyOn(positions, 'updateOne').mockImplementation(async (filter, update, options) => {
+        const before = await positions.findOne(filter);
+        const values = update.$set as Doc | undefined;
+        const unchanged =
+          before && values && Object.entries(values).every(([key, value]) => before[key] === value);
+        const result = await updateOne(filter, update, options);
+        return unchanged ? { ...result, modifiedCount: 0 } : result;
+      });
+
+      const result = await service.markToMarket();
+      expect(result.positions).toHaveLength(1);
+      expect(result.positions[0]).toMatchObject({ positionId, unrealizedPnL: 88.92 });
+      expect(result.unrealizedPnL).toBe(88.92);
+    });
+
+    it('re-marks from current quotes after restart without filling a missed downtime trigger', async () => {
+      const db = createFakeDatabase();
+      const prices = { bid: 1.05, ask: 1.0501 };
+      const marketData = fakeMarketData(prices, () => new Date());
+      const service = new PaperTradingService({
+        db: db.db,
+        env: createEnv({ ...baseEnv, PAPER_RISK_PER_TRADE_PCT: '2' }),
+        marketData,
+        calendar: fakeCalendar(),
+        now: () => new Date(),
+      });
+      const created = await service.createOrder({
+        ...EUR_ORDER,
+        idempotencyKey: 'scheduler-restart-0001',
+        instrument: 'EUR/USD',
+        side: 'buy',
+        type: 'market',
+      });
+      const positionId = String(created.position!.positionId);
+
+      const stopInitialScheduler = startPaperTradingScheduler({ service, intervalSeconds: 10 });
+      stopInitialScheduler();
+      vi.setSystemTime(new Date('2026-11-30T12:00:30.000Z'));
+      prices.bid = 1.08;
+      prices.ask = 1.0801;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await db.collection('paper_trades').countDocuments()).toBe(0);
+
+      // The restart observes a quote back inside the bracket: it must neither
+      // synthesize a stop/target fill from downtime nor retain the old mark.
+      prices.bid = 1.06;
+      prices.ask = 1.0601;
+      stopScheduler = startPaperTradingScheduler({ service, intervalSeconds: 10 });
+      await vi.advanceTimersByTimeAsync(10_000);
+      const openAfterRecovery = await db.collection('paper_positions').findOne({ positionId });
+      expect(openAfterRecovery).toMatchObject({ status: 'open', currentPrice: 1.06 });
+      expect(await db.collection('paper_trades').countDocuments()).toBe(0);
+
+      prices.bid = 1.08;
+      prices.ask = 1.0801;
+      await vi.advanceTimersByTimeAsync(10_000);
+      stopScheduler();
+      stopScheduler = undefined;
+      expect(await db.collection('paper_trades').countDocuments({ positionId })).toBe(1);
+      expect(await db.collection('paper_trades').findOne({ positionId })).toMatchObject({
+        closeReason: 'target',
+        exitQuote: { bid: 1.08, ask: 1.0801 },
+        closedAt: '2026-11-30T12:01:20.000Z',
+      });
     });
   });
 

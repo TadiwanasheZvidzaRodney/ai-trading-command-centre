@@ -1,6 +1,7 @@
 import {
   INSTRUMENTS,
   ACCOUNTING_VERSION,
+  D,
   calculateClosedPnl,
   calculateFillCosts,
   calculateUnrealizedPnl,
@@ -27,9 +28,11 @@ import type {
 
 const MIN_OUT_OF_SAMPLE_TRADES = 10;
 const WARMUP_BUFFER = 2;
-export const BACKTEST_ENGINE_VERSION = 2;
+export const BACKTEST_ENGINE_VERSION = 3;
+export const BACKTEST_IMPLEMENTATION_UNVERIFIED =
+  'Strategy implementation and dependency digest is unavailable; reproducibility is not verified.';
 
-function normalizeCandles(candles: readonly Candle[], config: BacktestConfig): Candle[] {
+export function normalizeCandles(candles: readonly Candle[], config: BacktestConfig): Candle[] {
   const from = Date.parse(config.from);
   const to = Date.parse(config.to);
   const seen = new Set<number>();
@@ -55,12 +58,16 @@ function normalizeCandles(candles: readonly Candle[], config: BacktestConfig): C
 function hashInputs(
   candles: readonly Candle[],
   config: BacktestConfig,
-  strategyId: string,
+  strategy: RunBacktestInput['strategy'],
+  assumptions: BacktestRun['assumptions'],
 ): string {
   const payload = {
     accountingVersion: ACCOUNTING_VERSION,
     backtestEngineVersion: BACKTEST_ENGINE_VERSION,
-    strategyId,
+    strategyId: strategy.id,
+    strategyImplementationVersion: strategy.implementationVersion,
+    strategyWarmupBars: strategy.warmupBars,
+    assumptions,
     config: {
       instrument: config.instrument,
       timeframe: config.timeframe,
@@ -72,6 +79,7 @@ function hashInputs(
       commissionPerLot: config.commissionPerLot,
       slippagePips: config.slippagePips,
       maxHoldBars: config.maxHoldBars,
+      strategyId: config.strategyId,
     },
     candles: candles.map((candle) => [
       candle.time,
@@ -79,6 +87,8 @@ function hashInputs(
       candle.high,
       candle.low,
       candle.close,
+      candle.volume,
+      candle.complete ?? null,
     ]),
   };
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
@@ -98,7 +108,7 @@ interface OpenPosition {
 }
 
 interface ExitResult {
-  rawPrice: number;
+  executablePrice: number;
   reason: 'stop' | 'target' | 'time';
 }
 
@@ -107,26 +117,31 @@ function detectExit(
   bar: Candle,
   barsHeld: number,
   maxHoldBars: number,
+  halfSpread: number,
 ): ExitResult | null {
+  const adjustment = position.side === 'buy' ? -halfSpread : halfSpread;
+  const open = D(bar.open).plus(adjustment);
+  const high = D(bar.high).plus(adjustment);
+  const low = D(bar.low).plus(adjustment);
   if (position.side === 'buy') {
     // Stop is checked first: when both levels are touched inside one bar the
     // conservative assumption is a stop-out.
-    if (bar.low <= position.stop) {
-      return { rawPrice: Math.min(bar.open, position.stop), reason: 'stop' };
+    if (low.lte(position.stop)) {
+      return { executablePrice: Math.min(open.toNumber(), position.stop), reason: 'stop' };
     }
-    if (bar.high >= position.target) {
-      return { rawPrice: Math.max(bar.open, position.target), reason: 'target' };
+    if (high.gte(position.target)) {
+      return { executablePrice: Math.max(open.toNumber(), position.target), reason: 'target' };
     }
   } else {
-    if (bar.high >= position.stop) {
-      return { rawPrice: Math.max(bar.open, position.stop), reason: 'stop' };
+    if (high.gte(position.stop)) {
+      return { executablePrice: Math.max(open.toNumber(), position.stop), reason: 'stop' };
     }
-    if (bar.low <= position.target) {
-      return { rawPrice: Math.min(bar.open, position.target), reason: 'target' };
+    if (low.lte(position.target)) {
+      return { executablePrice: Math.min(open.toNumber(), position.target), reason: 'target' };
     }
   }
   if (barsHeld >= maxHoldBars) {
-    return { rawPrice: bar.close, reason: 'time' };
+    return { executablePrice: D(bar.close).plus(adjustment).toNumber(), reason: 'time' };
   }
   return null;
 }
@@ -143,11 +158,27 @@ function detectExit(
  */
 export function runBacktest(input: RunBacktestInput): BacktestRun {
   const { config, strategy } = input;
+  if (!strategy.implementationVersion?.trim()) {
+    throw new Error('Strategy implementation version is required');
+  }
   const now = input.now ?? (() => new Date());
   const candles = normalizeCandles(input.candles, config);
-  const warnings: string[] = [];
+  const warnings: string[] = [BACKTEST_IMPLEMENTATION_UNVERIFIED];
+  const reproducibility = { verified: false as const, reason: BACKTEST_IMPLEMENTATION_UNVERIFIED };
 
-  const inputHash = hashInputs(candles, config, strategy.id);
+  const spec = INSTRUMENTS[config.instrument];
+  const assumptions: BacktestRun['assumptions'] = {
+    fillModel: 'next-bar-open-bid-ask-stop-first-gap-aware-v2',
+    instrument: {
+      contractSize: spec.contractSize,
+      pipSize: spec.pipSize,
+      pricePrecision: spec.pricePrecision,
+      minLot: spec.minLot,
+      maxLot: spec.maxLot,
+      lotStep: spec.lotStep,
+    },
+  };
+  const inputHash = hashInputs(candles, config, strategy, assumptions);
   const id = `bt_${inputHash.slice(0, 16)}`;
 
   const fromMs = Date.parse(config.from);
@@ -167,6 +198,7 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
     return {
       id,
       engineVersion: BACKTEST_ENGINE_VERSION,
+      reproducibility,
       accountingVersion: ACCOUNTING_VERSION,
       inputHash,
       createdAt: now().toISOString(),
@@ -176,7 +208,13 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
       equityCurve: [{ time: fromMs, equity: config.initialEquity }],
       warnings,
       split,
-      strategy: { id: strategy.id, name: strategy.name },
+      strategy: {
+        id: strategy.id,
+        name: strategy.name,
+        implementationVersion: strategy.implementationVersion,
+        warmupBars: strategy.warmupBars,
+      },
+      assumptions,
       candleCount: candles.length,
       splitMetrics: {
         development: metrics,
@@ -205,7 +243,6 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
     warnings.push('Candle history ends before the requested end date.');
   }
 
-  const spec = INSTRUMENTS[config.instrument];
   const ema9 = emaSeries(
     candles.map((candle) => candle.close),
     9,
@@ -230,7 +267,7 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
     lowestLow20: rollingLowest(candles, index, 20),
   });
 
-  const halfSpread = (config.spreadPips * spec.pipSize) / 2;
+  const halfSpread = D(config.spreadPips).times(spec.pipSize).div(2).toNumber();
   const costModel = {
     commissionPerLot: config.commissionPerLot,
     slippagePips: config.slippagePips,
@@ -245,14 +282,14 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
 
   const settle = (
     open: OpenPosition,
-    rawPrice: number,
+    executablePrice: number,
     time: number,
     reason: ExitResult['reason'],
   ): void => {
     const exitPrice = exitFillPrice(
       open.side,
-      rawPrice - halfSpread,
-      rawPrice + halfSpread,
+      executablePrice,
+      executablePrice,
       config.slippagePips,
       config.instrument,
     );
@@ -346,9 +383,9 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
 
     if (position) {
       const barsHeld = index - position.entryIndex;
-      const exit = detectExit(position, bar, barsHeld, config.maxHoldBars);
+      const exit = detectExit(position, bar, barsHeld, config.maxHoldBars, halfSpread);
       if (exit) {
-        settle(position, exit.rawPrice, bar.time, exit.reason);
+        settle(position, exit.executablePrice, bar.time, exit.reason);
         position = null;
         equityCurve.push({ time: bar.time, equity: balance });
         continue;
@@ -377,7 +414,14 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
   // Close any position still open at the end of the data.
   if (position) {
     const bar = candles[candles.length - 1]!;
-    settle(position, bar.close, bar.time, 'time');
+    settle(
+      position,
+      D(bar.close)
+        .plus(position.side === 'buy' ? -halfSpread : halfSpread)
+        .toNumber(),
+      bar.time,
+      'time',
+    );
     position = null;
     const lastPoint = equityCurve[equityCurve.length - 1];
     if (lastPoint) lastPoint.equity = balance;
@@ -437,6 +481,7 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
   return {
     id,
     engineVersion: BACKTEST_ENGINE_VERSION,
+    reproducibility,
     accountingVersion: ACCOUNTING_VERSION,
     inputHash,
     createdAt: now().toISOString(),
@@ -446,7 +491,13 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
     equityCurve,
     warnings,
     split,
-    strategy: { id: strategy.id, name: strategy.name },
+    strategy: {
+      id: strategy.id,
+      name: strategy.name,
+      implementationVersion: strategy.implementationVersion,
+      warmupBars: strategy.warmupBars,
+    },
+    assumptions,
     candleCount: candles.length,
     splitMetrics,
     verdict,

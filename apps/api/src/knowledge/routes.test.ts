@@ -53,6 +53,28 @@ const uploadHeaders = {
 };
 
 describe('private knowledge routes', () => {
+  it.each([
+    ['application/pdf', 'fixture.pdf'],
+    ['image/png', 'fixture.png'],
+    ['image/jpeg', 'fixture.jpg'],
+  ])('blocks %s uploads when aggregate extraction containment is unavailable', async (type, name) => {
+    const app = await setup();
+    try {
+      const upload = await app.inject({
+        method: 'POST', url: '/api/v1/knowledge/documents',
+        headers: { ...uploadHeaders, 'x-knowledge-type': type, 'x-knowledge-name': name },
+        payload: Buffer.from('%PDF-1.4\nsynthetic\n%%EOF\n'),
+        remoteAddress: '127.0.0.1',
+      });
+      expect(upload.statusCode).toBe(503);
+      expect(upload.json().error.code).toBe('AGGREGATE_LIMIT_UNAVAILABLE');
+      const list = await app.inject({
+        method: 'GET', url: '/api/v1/knowledge/documents', headers, remoteAddress: '127.0.0.1',
+      });
+      expect(list.json().documents).toEqual([]);
+    } finally { await app.close(); }
+  });
+
   it('keeps content local, requires review, supports exclusion and deletion', async () => {
     const app = await setup();
     const fetch = vi.spyOn(globalThis, 'fetch');
@@ -126,8 +148,8 @@ describe('private knowledge routes', () => {
       expect(noConsent.statusCode).toBe(400);
       const invalid = await app.inject({
         method: 'POST', url: '/api/v1/knowledge/documents',
-        headers: { ...uploadHeaders, 'x-knowledge-type': 'application/pdf' },
-        payload: Buffer.from('not a PDF'), remoteAddress: '127.0.0.1',
+        headers: uploadHeaders,
+        payload: Buffer.from([0xff]), remoteAddress: '127.0.0.1',
       });
       expect(invalid.statusCode).toBe(400);
       const tooLarge = await app.inject({

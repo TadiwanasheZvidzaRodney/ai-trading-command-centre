@@ -49,7 +49,9 @@ blocks new/changed exposure. Only the explicitly recognized unsupported calendar
 currencies AUD, CAD, CHF, CNY, JPY and NZD are filtered without counting as
 parser skips; they have no direct mapping under this application's supported
 instrument policy. Missing, malformed and unrecognized currency values count as
-skips. The calendar page surfaces provider/integrity errors.
+skips. Explicit global `All` events are shown for all supported instruments,
+but also count as unverified coverage because their time and relevance are not
+established. The calendar page surfaces provider/integrity errors.
 
 These checks do not prove the feed complete or an interval event-free: the
 upstream source provides no independent coverage/completeness marker, so a

@@ -1,20 +1,25 @@
-import type { MarketDataService } from '@atc/market-data';
+import { detectGaps, type MarketDataService } from '@atc/market-data';
 import {
   backtestRequestSchema,
+  ACCOUNTING_VERSION,
   TIMEFRAME_MS,
   type BacktestConfig,
+  type Candle,
   type CandleSeries,
 } from '@atc/shared';
 import type { BacktestRun, BacktestStrategy } from '@atc/backtesting';
 import {
   BACKTEST_ENGINE_VERSION,
+  BACKTEST_IMPLEMENTATION_UNVERIFIED,
   BUILT_IN_STRATEGIES,
   getStrategy,
+  normalizeCandles,
   runBacktest,
 } from '@atc/backtesting';
 import type { Db, Document } from 'mongodb';
+import { BSON } from 'mongodb';
 import type { FastifyInstance } from 'fastify';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { AppError } from '../errors.js';
 
 export interface BacktestRouteOptions {
@@ -25,6 +30,49 @@ export interface BacktestRouteOptions {
 interface StoredBacktest extends BacktestRun {
   runId: string;
   dataProvenance: BacktestDataProvenance;
+  dataset: BacktestDataset;
+  replayOf?: string;
+}
+
+interface BacktestDataset {
+  version: 1;
+  candles: Candle[];
+  source: {
+    instrument: CandleSeries['instrument'];
+    timeframe: CandleSeries['timeframe'];
+    fetchedAt: string;
+    cached: boolean;
+    duplicatesRemoved: number;
+    notes: string[];
+  };
+  provenance: BacktestDataProvenance;
+  assessment: { warnings: string[]; unsuitable: boolean };
+  digest: string;
+}
+
+// Keep documents comfortably below MongoDB's 16 MiB limit. No TTL: pinned
+// datasets live as long as their run and are never silently evicted.
+const MAX_CANDLES = 5000;
+const MAX_RUN_BYTES = 12 * 1024 * 1024;
+const MAX_RETAINED_RUNS = 1000;
+const MAX_RETAINED_BYTES = 512 * 1024 * 1024;
+const CAPACITY_ID = 'pinned-runs-v1';
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    return `{${Object.keys(obj)
+      .filter((key) => obj[key] !== undefined)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson(obj[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+function datasetDigest(dataset: Omit<BacktestDataset, 'digest'>): string {
+  return createHash('sha256').update(stableJson(dataset)).digest('hex');
 }
 
 interface BacktestDataProvenance {
@@ -144,6 +192,7 @@ function provenanceFor(
 function assessData(
   series: CandleSeries,
   provenance: BacktestDataProvenance,
+  config: BacktestConfig,
 ): { warnings: string[]; unsuitable: boolean } {
   const warnings = [...series.notes];
   let unsuitable = false;
@@ -151,6 +200,37 @@ function assessData(
     unsuitable = true;
     warnings.push(warning);
   };
+  if (series.instrument !== config.instrument || series.timeframe !== config.timeframe) {
+    flagUnsuitable('Candle series instrument or timeframe does not match the request.');
+  }
+  const seen = new Set<number>();
+  const from = Date.parse(config.from);
+  const to = Date.parse(config.to);
+  const malformed = series.candles.some((candle) => {
+    if (!Number.isFinite(candle.time)) return true;
+    if (candle.time < from || candle.time > to) return false;
+    if (seen.has(candle.time)) return true;
+    seen.add(candle.time);
+    return (
+      !Number.isFinite(candle.open) ||
+      !Number.isFinite(candle.high) ||
+      !Number.isFinite(candle.low) ||
+      !Number.isFinite(candle.close) ||
+      candle.low <= 0 ||
+      candle.high < Math.max(candle.open, candle.close) ||
+      candle.low > Math.min(candle.open, candle.close)
+    );
+  });
+  if (malformed || series.duplicatesRemoved > 0) {
+    flagUnsuitable('Candle source contains invalid or duplicate data.');
+  }
+  if (
+    detectGaps(normalizeCandles(series.candles, config), TIMEFRAME_MS[config.timeframe]).some(
+      (gap) => !gap.expected,
+    )
+  ) {
+    flagUnsuitable('Backtest candle history contains unexpected candle data gaps.');
+  }
   if (
     series.proxy ||
     series.proxyFor ||
@@ -230,11 +310,107 @@ export async function registerBacktestRoutes(
 ): Promise<void> {
   const { db, marketData } = options;
   const runs = db.collection('backtest_runs');
+  const capacity = db.collection<{ _id: string; count: number; bytes: number }>(
+    'backtest_capacity',
+  );
+
+  async function storeRun(stored: StoredBacktest): Promise<void> {
+    // Include headroom for the driver-generated MongoDB _id.
+    const bytes = BSON.calculateObjectSize(stored) + 32;
+    if (stored.dataset.candles.length > MAX_CANDLES || bytes > MAX_RUN_BYTES) {
+      throw new AppError(413, 'BACKTEST_TOO_LARGE', 'Backtest exceeds the storage limit.');
+    }
+    if (!db.client) {
+      throw new AppError(
+        503,
+        'TRANSACTIONS_REQUIRED',
+        'Backtest storage requires MongoDB transactions.',
+      );
+    }
+    try {
+      await capacity.updateOne(
+        { _id: CAPACITY_ID },
+        { $setOnInsert: { count: 0, bytes: 0 } },
+        { upsert: true },
+      );
+    } catch (error) {
+      // Concurrent initialization can race on MongoDB's unique _id.
+      if ((error as { code?: number }).code !== 11000) throw error;
+    }
+    const session = db.client.startSession();
+    try {
+      await session.withTransaction(
+        async () => {
+          const reservation = await capacity.updateOne(
+            {
+              _id: CAPACITY_ID,
+              count: { $lte: MAX_RETAINED_RUNS - 1 },
+              bytes: { $lte: MAX_RETAINED_BYTES - bytes },
+            },
+            { $inc: { count: 1, bytes } },
+            { session },
+          );
+          if (!reservation.matchedCount) {
+            app.log.warn({ bytes }, 'Backtest retention capacity exhausted');
+            throw new AppError(
+              507,
+              'BACKTEST_CAPACITY_EXHAUSTED',
+              'Backtest retention capacity is exhausted.',
+            );
+          }
+          await runs.insertOne(stored, { session });
+        },
+        {
+          readConcern: { level: 'snapshot' },
+          writeConcern: { w: 'majority' },
+          readPreference: 'primary',
+        },
+      );
+    } catch (error) {
+      const mongoError = error as {
+        code?: number;
+        codeName?: string;
+        message?: string;
+        hasErrorLabel?: (label: string) => boolean;
+      };
+      if (mongoError.hasErrorLabel?.('UnknownTransactionCommitResult')) {
+        app.log.error({ runId: stored.runId }, 'Backtest transaction commit outcome unknown');
+        throw new AppError(
+          503,
+          'BACKTEST_COMMIT_UNKNOWN',
+          'Backtest commit outcome is unknown; check the run id before retrying.',
+          { runId: stored.runId },
+        );
+      }
+      if (
+        mongoError.code === 20 ||
+        mongoError.codeName === 'IllegalOperation' ||
+        /Transaction numbers are only allowed|replica set member or mongos/i.test(
+          mongoError.message ?? '',
+        )
+      ) {
+        throw new AppError(
+          503,
+          'TRANSACTIONS_REQUIRED',
+          'Backtest storage requires MongoDB replica-set transaction support.',
+        );
+      }
+      throw error;
+    } finally {
+      await session.endSession().catch(() => {
+        app.log.warn({ runId: stored.runId }, 'Could not end backtest MongoDB session');
+      });
+    }
+  }
 
   app.get<{ Querystring: { limit?: string } }>('/api/v1/backtests', async (request, reply) => {
     reply.header('cache-control', 'no-store');
     const limit = Math.min(100, Math.max(1, Number(request.query.limit ?? 20) || 20));
-    const docs = await runs.find({}).sort({ createdAt: -1 }).limit(limit).toArray();
+    const docs = await runs
+      .find({}, { projection: { dataset: 0, trades: 0, equityCurve: 0 } })
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .toArray();
     return {
       status: 'ok',
       data: {
@@ -251,8 +427,11 @@ export async function registerBacktestRoutes(
               ? doc.verdict
               : 'insufficient-evidence',
           candleCount: doc.candleCount,
+          ...(doc.reproducibility ? { reproducibility: doc.reproducibility } : {}),
           ...(doc.dataProvenance ? { dataProvenance: doc.dataProvenance } : {}),
-          ...(!doc.dataProvenance ? { warnings: legacyWarnings(doc) } : {}),
+          ...(doc.engineVersion !== BACKTEST_ENGINE_VERSION || !doc.dataProvenance
+            ? { warnings: legacyWarnings(doc) }
+            : {}),
         })),
         total: docs.length,
       },
@@ -270,6 +449,7 @@ export async function registerBacktestRoutes(
           name: strategy.name,
           description: strategy.description,
           warmupBars: strategy.warmupBars,
+          implementationVersion: strategy.implementationVersion,
         })),
       },
       timestamp: nowIso(),
@@ -291,6 +471,43 @@ export async function registerBacktestRoutes(
             warnings: legacyWarnings(doc),
           };
     return { status: 'ok', data, timestamp: nowIso() };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/v1/backtests/:id/replay', async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    const doc = await runs.findOne({ runId: request.params.id });
+    if (!doc) throw new AppError(404, 'NOT_FOUND', 'Backtest run not found');
+    const stored = doc as unknown as StoredBacktest;
+    const dataset = stored.dataset;
+    const config = backtestRequestSchema.safeParse(stored.config);
+    const strategy = config.success ? getStrategy(config.data.strategyId) : undefined;
+    if (
+      !dataset ||
+      dataset.version !== 1 ||
+      !config.success ||
+      stableJson(config.data) !== stableJson(stored.config) ||
+      stored.engineVersion !== BACKTEST_ENGINE_VERSION ||
+      stored.accountingVersion !== ACCOUNTING_VERSION ||
+      !strategy ||
+      strategy.id !== stored.strategy?.id ||
+      strategy.implementationVersion !== stored.strategy?.implementationVersion ||
+      strategy.warmupBars !== stored.strategy?.warmupBars
+    ) {
+      throw new AppError(
+        409,
+        'REPLAY_UNAVAILABLE',
+        'Stored data or implementation version is unavailable.',
+      );
+    }
+    const { digest, ...content } = dataset;
+    if (
+      !Array.isArray(dataset.candles) ||
+      dataset.candles.length > MAX_CANDLES ||
+      digest !== datasetDigest(content)
+    ) {
+      throw new AppError(409, 'DATASET_INVALID', 'Stored dataset failed integrity verification.');
+    }
+    throw new AppError(409, 'IMPLEMENTATION_UNVERIFIED', BACKTEST_IMPLEMENTATION_UNVERIFIED);
   });
 
   app.post<{ Body: unknown }>('/api/v1/backtests', async (request, reply) => {
@@ -316,10 +533,29 @@ export async function registerBacktestRoutes(
     }
 
     const config = configFromRequest(input);
-    const dataProvenance = provenanceFor(batch.series, config, Date.now());
-    const dataAssessment = assessData(batch.series, dataProvenance);
+    const selectedCandles = structuredClone(normalizeCandles(batch.series.candles, config));
+    if (selectedCandles.length > MAX_CANDLES) {
+      throw new AppError(413, 'BACKTEST_TOO_LARGE', 'Backtest exceeds the candle limit.');
+    }
+    const dataProvenance = structuredClone(provenanceFor(batch.series, config, Date.now()));
+    const dataAssessment = assessData(batch.series, dataProvenance, config);
+    const content = {
+      version: 1 as const,
+      candles: selectedCandles,
+      source: {
+        instrument: batch.series.instrument,
+        timeframe: batch.series.timeframe,
+        fetchedAt: batch.series.fetchedAt,
+        cached: batch.cached,
+        duplicatesRemoved: batch.series.duplicatesRemoved,
+        notes: [...batch.series.notes],
+      },
+      provenance: dataProvenance,
+      assessment: dataAssessment,
+    };
+    const dataset: BacktestDataset = { ...content, digest: datasetDigest(content) };
     const result = runBacktest({
-      candles: batch.series.candles,
+      candles: selectedCandles,
       config,
       strategy,
     });
@@ -330,8 +566,9 @@ export async function registerBacktestRoutes(
       verdict: dataAssessment.unsuitable ? 'insufficient-evidence' : result.verdict,
       warnings: [...new Set([...result.warnings, ...dataAssessment.warnings])],
       dataProvenance,
+      dataset,
     };
-    await runs.insertOne(stored);
+    await storeRun(stored);
 
     app.log.info(
       {

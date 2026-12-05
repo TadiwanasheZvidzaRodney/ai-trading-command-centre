@@ -8,11 +8,13 @@ import { OpenOrdersList } from '@/components/OpenOrdersList';
 import { OpenPositionsList } from '@/components/OpenPositionsList';
 import { OrderEntryForm } from '@/components/OrderEntryForm';
 import { PaperAccountHeader } from '@/components/PaperAccountHeader';
+import { PaperKillSwitchStatus, PaperMonitoringStatus } from './monitoring';
 import {
   useKillSwitch,
   usePaperAccount,
   usePaperOrders,
   usePaperPositions,
+  useSystemInfo,
 } from '@/lib/hooks';
 
 export default function PaperPage() {
@@ -20,6 +22,7 @@ export default function PaperPage() {
   const orders = usePaperOrders();
   const positions = usePaperPositions();
   const killSwitch = useKillSwitch();
+  const system = useSystemInfo();
   const [controlBusy, setControlBusy] = useState<'kill' | 'evaluate' | null>(null);
   const [controlError, setControlError] = useState<string | null>(null);
   const [controlMessage, setControlMessage] = useState<string | null>(null);
@@ -76,6 +79,7 @@ export default function PaperPage() {
 
   const accountBalance = account.data?.equity ?? 10000;
   const isLoading = account.isLoading || orders.isLoading || positions.isLoading;
+  const killSwitchEnabled = killSwitch.error ? undefined : killSwitch.data?.enabled;
 
   return (
     <div className="page">
@@ -104,6 +108,8 @@ export default function PaperPage() {
         </div>
       )}
 
+      <PaperMonitoringStatus enabled={system.error ? undefined : system.data?.schedulerEnabled} />
+
       <div style={{ display: 'flex', gap: '12px', marginBottom: '14px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
         <button type="button" className="btn btn-secondary" onClick={() => void handleRefresh()} disabled={isLoading}>
           <RefreshCw size={14} />
@@ -113,7 +119,7 @@ export default function PaperPage() {
           type="button"
           className={`btn ${killSwitch.data?.enabled ? 'btn-danger' : 'btn-ghost'}`}
           onClick={() => void handleToggleKillSwitch()}
-          disabled={controlBusy !== null}
+          disabled={controlBusy !== null || killSwitchEnabled === undefined}
         >
           <ShieldAlert size={14} />
           {killSwitch.data?.enabled ? 'Resume trading' : 'Halt trading'}
@@ -126,9 +132,7 @@ export default function PaperPage() {
         >
           Evaluate stops &amp; targets
         </button>
-        <span className="badge">
-          Kill switch: {killSwitch.data?.enabled ? 'ON' : 'off'}
-        </span>
+        <PaperKillSwitchStatus enabled={killSwitchEnabled} />
         <span style={{ fontSize: '12px', color: 'var(--text-dim)' }}>Auto-refreshes every 10 seconds</span>
       </div>
 

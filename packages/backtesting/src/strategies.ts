@@ -29,6 +29,7 @@ function stopTarget(
  */
 export const emaTrendStrategy: BacktestStrategy = {
   id: 'ema-trend',
+  implementationVersion: '1',
   name: 'EMA 9/21 trend',
   description:
     'Long when EMA(9) crosses above EMA(21); short when it crosses below. ATR-based stop and target.',
@@ -53,6 +54,7 @@ export const emaTrendStrategy: BacktestStrategy = {
  */
 export const rsiReversionStrategy: BacktestStrategy = {
   id: 'rsi-reversion',
+  implementationVersion: '1',
   name: 'RSI(14) mean reversion',
   description: 'Buy below RSI 30, sell above RSI 70. ATR-based stop and target.',
   warmupBars: 15,
@@ -74,6 +76,7 @@ export const rsiReversionStrategy: BacktestStrategy = {
  */
 export const breakoutStrategy: BacktestStrategy = {
   id: 'breakout-20',
+  implementationVersion: '1',
   name: '20-bar breakout',
   description:
     'Buy a close above the prior 20-bar high, sell a close below the prior 20-bar low. ATR-based stop and target.',

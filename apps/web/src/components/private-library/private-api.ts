@@ -65,6 +65,7 @@ const messages = {
   toolUnavailable: 'A required local extraction tool is unavailable. Check that pdftotext (PDF) or Tesseract (images) is installed and executable on the listener host, or upload a plain text version.',
   sandboxUnavailable: 'The local extraction sandbox is unavailable. Ask the local administrator to check Bubblewrap and Linux user namespace support, or upload a plain text version.',
   resourceLimitUnavailable: 'The local extraction resource limiter is unavailable. Check that prlimit is installed and executable on the listener host, or upload a plain text version.',
+  aggregateLimitUnavailable: 'PDF and image extraction is temporarily unavailable until aggregate resource protection is verified. Upload a plain text or CSV version instead.',
   extraction: 'Text extraction failed. Try another copy or upload a plain text version.',
   empty: 'No text could be extracted. Try a readable copy or a plain text version.',
   tooLarge: 'The private listener rejected the file size.',
@@ -156,6 +157,7 @@ export function createPrivateApi(
       if (code === 'TOOL_UNAVAILABLE') throw new PrivateApiError('toolUnavailable');
       if (code === 'SANDBOX_UNAVAILABLE') throw new PrivateApiError('sandboxUnavailable');
       if (code === 'RESOURCE_LIMIT_UNAVAILABLE') throw new PrivateApiError('resourceLimitUnavailable');
+      if (code === 'AGGREGATE_LIMIT_UNAVAILABLE') throw new PrivateApiError('aggregateLimitUnavailable');
       if (code?.startsWith('EXTRACTION_')) throw new PrivateApiError('extraction');
       throw new PrivateApiError('rejected');
     }

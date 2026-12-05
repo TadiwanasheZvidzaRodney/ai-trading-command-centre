@@ -2,6 +2,8 @@ import { stableHash, type CalendarEvent, type Impact, type InstrumentSymbol } fr
 import { CALENDAR_PAGE_URL } from './types';
 
 const SUPPORTED_CURRENCIES = new Set(['USD', 'EUR', 'GBP']);
+const GLOBAL_CURRENCY = 'ALL';
+const GLOBAL_INSTRUMENTS: InstrumentSymbol[] = ['XAU/USD', 'EUR/USD', 'GBP/USD'];
 // These recognized currencies have no direct mapping under the supported-instrument policy.
 const UNSUPPORTED_CURRENCIES = new Set(['AUD', 'CAD', 'CHF', 'CNY', 'JPY', 'NZD']);
 
@@ -36,9 +38,10 @@ function normaliseImpact(value: unknown): Impact {
 }
 
 /**
- * Parse the Forex Factory community JSON mirror. Only USD, EUR and GBP events
- * are kept because those are the currencies behind the supported instruments.
- * Unrecognized currency values and malformed relevant rows count as skips.
+ * Parse the Forex Factory community JSON mirror. Only USD, EUR, GBP and explicit
+ * global ("All") events are surfaced. Global rows are mapped conservatively to
+ * all supported instruments, but remain unverified for event-risk coverage.
+ * Unrecognized currency values and malformed relevant rows also count as skips.
  */
 export function parseForexFactory(payload: unknown, fetchedAt: string): ParsedCalendar {
   if (!Array.isArray(payload)) {
@@ -56,7 +59,8 @@ export function parseForexFactory(payload: unknown, fetchedAt: string): ParsedCa
     const record = row as Record<string, unknown>;
     const currency = text(record.country)?.toUpperCase();
     if (currency && UNSUPPORTED_CURRENCIES.has(currency)) continue;
-    if (!currency || !SUPPORTED_CURRENCIES.has(currency)) {
+    const global = currency === GLOBAL_CURRENCY;
+    if (!currency || (!SUPPORTED_CURRENCIES.has(currency) && !global)) {
       skipped += 1;
       continue;
     }
@@ -75,14 +79,16 @@ export function parseForexFactory(payload: unknown, fetchedAt: string): ParsedCa
 
     const scheduledAt = new Date(parsed).toISOString();
     const impact = normaliseImpact(record.impact);
-    if (impact === 'unknown') skipped += 1;
+    // The source renders the observed global rows as all-day with masked times.
+    // Keep them visible, but do not claim their timing/relevance is risk-verified.
+    if (global || impact === 'unknown') skipped += 1;
     const externalId = stableHash(`${title}|${currency}|${scheduledAt}|${impact}`);
     events.push({
       id: `cal_${externalId}`,
       externalId,
       title,
       currency,
-      country: currency,
+      country: global ? 'WW' : currency,
       impact,
       scheduledAt,
       forecast: text(record.forecast),
@@ -91,8 +97,10 @@ export function parseForexFactory(payload: unknown, fetchedAt: string): ParsedCa
       source: 'forexfactory',
       sourceUrl: CALENDAR_PAGE_URL,
       fetchedAt,
-      instruments: CURRENCY_INSTRUMENTS[currency] ?? [],
-      note: 'Community mirror of Forex Factory data. Current week only; no actual values.',
+      instruments: global ? [...GLOBAL_INSTRUMENTS] : (CURRENCY_INSTRUMENTS[currency] ?? []),
+      note: global
+        ? 'Forex Factory labels this event global (currency All); mapped conservatively to all supported instruments. Verify timing and relevance before trading.'
+        : 'Community mirror of Forex Factory data. Current week only; no actual values.',
     });
   }
 

@@ -1,4 +1,4 @@
-import type { BacktestConfig, BacktestTrade, Candle } from '@atc/shared';
+import { INSTRUMENTS, type BacktestConfig, type BacktestTrade, type Candle } from '@atc/shared';
 import { describe, expect, it } from 'vitest';
 import { runBacktest } from '../engine.js';
 import { emaSeries } from '../indicators.js';
@@ -45,6 +45,7 @@ function signalAt(
 ): BacktestStrategy {
   return {
     id: 'test-signal',
+    implementationVersion: '1',
     name: 'Test signal',
     description: 'Emits one signal at a fixed index.',
     warmupBars: 1,
@@ -62,25 +63,37 @@ function signalAt(
 }
 
 describe('backtesting engine', () => {
-  it.each([1, 100])('charges both commissions on a flat trade with maxHoldBars=%s', (maxHoldBars) => {
-    const candles = Array.from({ length: 6 }, (_, index) => candle(index, {
-      open: 100, close: 100, high: 100, low: 100,
-    }));
-    const result = runBacktest({
-      candles,
-      config: config({ commissionPerLot: 7, maxHoldBars }),
-      strategy: signalAt(2, 'buy', 99, 200),
-    });
-    expect(result.accountingVersion).toBe(2);
-    expect(result.trades).toHaveLength(1);
-    expect(result.trades[0]).toMatchObject({
-      grossPnL: 0, pnl: -14, costs: 14, entryCommission: 7, exitCommission: 7,
-    });
-    expect(result.metrics.netPnl).toBe(-14);
-    expect(result.metrics.endingEquity).toBe(9986);
-    expect(result.equityCurve.at(-1)?.equity).toBe(9986);
-    expect(result.equityCurve[3]?.equity).toBe(9993);
-  });
+  it.each([1, 100])(
+    'charges both commissions on a flat trade with maxHoldBars=%s',
+    (maxHoldBars) => {
+      const candles = Array.from({ length: 6 }, (_, index) =>
+        candle(index, {
+          open: 100,
+          close: 100,
+          high: 100,
+          low: 100,
+        }),
+      );
+      const result = runBacktest({
+        candles,
+        config: config({ commissionPerLot: 7, maxHoldBars }),
+        strategy: signalAt(2, 'buy', 99, 200),
+      });
+      expect(result.accountingVersion).toBe(2);
+      expect(result.trades).toHaveLength(1);
+      expect(result.trades[0]).toMatchObject({
+        grossPnL: 0,
+        pnl: -14,
+        costs: 14,
+        entryCommission: 7,
+        exitCommission: 7,
+      });
+      expect(result.metrics.netPnl).toBe(-14);
+      expect(result.metrics.endingEquity).toBe(9986);
+      expect(result.equityCurve.at(-1)?.equity).toBe(9986);
+      expect(result.equityCurve[3]?.equity).toBe(9993);
+    },
+  );
 
   it('enters at the next bar open, never at the signal bar close', () => {
     const candles = [
@@ -118,6 +131,56 @@ describe('backtesting engine', () => {
     expect(second.trades).toEqual(first.trades);
     expect(second.metrics).toEqual(first.metrics);
     expect(second.createdAt).toBe(first.createdAt);
+  });
+
+  it('does not claim reproducibility from a manual implementation version', () => {
+    const result = runBacktest({
+      candles: Array.from({ length: 28 }, (_, index) => candle(index)),
+      config: config(),
+      strategy: signalAt(5, 'buy', 80, 200),
+    });
+    expect(result.reproducibility).toMatchObject({ verified: false });
+    expect(result.warnings.join(' ')).toContain('implementation');
+  });
+
+  it('distinguishes strategy implementation versions in input identity', () => {
+    const data = Array.from({ length: 28 }, (_, index) => candle(index));
+    const strategy = { ...signalAt(5, 'buy', 80, 200), implementationVersion: '1' };
+    const first = runBacktest({ candles: data, config: config(), strategy });
+    const second = runBacktest({
+      candles: data,
+      config: config(),
+      strategy: { ...strategy, implementationVersion: '2' },
+    });
+
+    expect(second.inputHash).not.toBe(first.inputHash);
+    expect(first.strategy).toMatchObject({ implementationVersion: '1' });
+  });
+
+  it('distinguishes changes to instrument sizing assumptions in input identity', () => {
+    const data = Array.from({ length: 28 }, (_, index) => candle(index));
+    const strategy = signalAt(5, 'buy', 80, 200);
+    const original = INSTRUMENTS['XAU/USD'].contractSize;
+    const first = runBacktest({ candles: data, config: config(), strategy });
+    try {
+      INSTRUMENTS['XAU/USD'].contractSize = original + 1;
+      const second = runBacktest({ candles: data, config: config(), strategy });
+      expect(second.inputHash).not.toBe(first.inputHash);
+    } finally {
+      INSTRUMENTS['XAU/USD'].contractSize = original;
+    }
+  });
+
+  it('distinguishes strategy warmup assumptions in input identity', () => {
+    const data = Array.from({ length: 28 }, (_, index) => candle(index));
+    const strategy = signalAt(5, 'buy', 80, 200);
+    const first = runBacktest({ candles: data, config: config(), strategy });
+    const second = runBacktest({
+      candles: data,
+      config: config(),
+      strategy: { ...strategy, warmupBars: 10 },
+    });
+    expect(second.inputHash).not.toBe(first.inputHash);
   });
 
   it('changes results in the expected direction when costs rise', () => {
@@ -165,11 +228,154 @@ describe('backtesting engine', () => {
       strategy: signalAt(2, 'buy', 90, 110),
       now: () => new Date('2026-03-01T00:00:00.000Z'),
     });
-
     expect(result.trades).toHaveLength(1);
     expect(result.trades[0]!.exitReason).toBe('stop');
     expect(result.trades[0]!.pnl).toBeLessThan(0);
   });
+
+  it.each([
+    {
+      side: 'buy' as const,
+      label: 'long target mid-only touch',
+      high: 105,
+      low: 99,
+      reason: 'time',
+      exitPrice: 99,
+    },
+    {
+      side: 'buy' as const,
+      label: 'long target bid boundary',
+      high: 106,
+      low: 99,
+      reason: 'target',
+      exitPrice: 105,
+    },
+    {
+      side: 'buy' as const,
+      label: 'long stop bid boundary',
+      high: 101,
+      low: 96,
+      reason: 'stop',
+      exitPrice: 95,
+    },
+    {
+      side: 'buy' as const,
+      label: 'long stop not touched on bid',
+      high: 101,
+      low: 96.01,
+      reason: 'time',
+      exitPrice: 99,
+    },
+    {
+      side: 'sell' as const,
+      label: 'short target mid-only touch',
+      high: 101,
+      low: 95,
+      reason: 'time',
+      exitPrice: 101,
+    },
+    {
+      side: 'sell' as const,
+      label: 'short target ask boundary',
+      high: 101,
+      low: 94,
+      reason: 'target',
+      exitPrice: 95,
+    },
+    {
+      side: 'sell' as const,
+      label: 'short stop ask boundary',
+      high: 104,
+      low: 99,
+      reason: 'stop',
+      exitPrice: 105,
+    },
+    {
+      side: 'sell' as const,
+      label: 'short stop not touched on ask',
+      high: 103.99,
+      low: 99,
+      reason: 'time',
+      exitPrice: 101,
+    },
+  ])('uses executable prices for $label', ({ side, high, low, reason, exitPrice }) => {
+    const data = [
+      candle(0, { open: 100, close: 100, high: 100, low: 100 }),
+      candle(1, { open: 100, close: 100, high: 100, low: 100 }),
+      candle(2, { open: 100, close: 100, high: 100, low: 100 }),
+      candle(3, { open: 100, close: 100, high, low }),
+      candle(4, { open: 100, close: 100, high: 100, low: 100 }),
+    ];
+    const result = runBacktest({
+      candles: data,
+      config: config({ spreadPips: 20, maxHoldBars: 100 }),
+      strategy: signalAt(1, side, side === 'buy' ? 95 : 105, side === 'buy' ? 105 : 95),
+    });
+    expect(result.trades[0]).toMatchObject({ exitReason: reason, exitPrice });
+    expect(result.trades[0]!.exitTime).toBe(data[reason === 'time' ? 4 : 3]!.time);
+    expect(result.engineVersion).toBe(3);
+  });
+
+  it.each([
+    { side: 'buy' as const, open: 94, stop: 95, target: 105, reason: 'stop', exitPrice: 92.98 },
+    { side: 'buy' as const, open: 110, stop: 95, target: 105, reason: 'target', exitPrice: 108.98 },
+    { side: 'sell' as const, open: 110, stop: 105, target: 95, reason: 'stop', exitPrice: 111.02 },
+    { side: 'sell' as const, open: 90, stop: 105, target: 95, reason: 'target', exitPrice: 91.02 },
+  ])(
+    'uses executable gap-open price and slippage for $side $reason',
+    ({ side, open, stop, target, reason, exitPrice }) => {
+      const flat = { open: 100, close: 100, high: 100, low: 100 };
+      const data = [
+        candle(0, flat),
+        candle(1, flat),
+        candle(2, flat),
+        candle(3, { open, high: open, low: open, close: open }),
+      ];
+      const result = runBacktest({
+        candles: data,
+        config: config({ spreadPips: 20, slippagePips: 0.2, maxHoldBars: 100 }),
+        strategy: signalAt(1, side, stop, target),
+      });
+      expect(result.trades[0]).toMatchObject({ exitReason: reason, exitPrice });
+    },
+  );
+
+  it.each([
+    { side: 'buy' as const, high: 106, low: 96, stop: 95, target: 105 },
+    { side: 'sell' as const, high: 104, low: 94, stop: 105, target: 95 },
+  ])(
+    'assumes the stop first when both executable $side levels are touched',
+    ({ side, high, low, stop, target }) => {
+      const flat = { open: 100, close: 100, high: 100, low: 100 };
+      const result = runBacktest({
+        candles: [
+          candle(0, flat),
+          candle(1, flat),
+          candle(2, flat),
+          candle(3, { ...flat, high, low }),
+        ],
+        config: config({ spreadPips: 20, maxHoldBars: 100 }),
+        strategy: signalAt(1, side, stop, target),
+      });
+      expect(result.trades[0]).toMatchObject({ exitReason: 'stop', exitPrice: stop });
+    },
+  );
+
+  it.each([
+    { side: 'buy' as const, high: 105.03, stop: 95, target: 105, reason: 'target', price: 105 },
+    { side: 'sell' as const, high: 104.97, stop: 105, target: 95, reason: 'stop', price: 105 },
+  ])(
+    'handles fractional half-spread $side boundaries exactly',
+    ({ side, high, stop, target, reason, price }) => {
+      const flat = { open: 100, close: 100, high: 100, low: 100 };
+      const result = runBacktest({
+        candles: [candle(0, flat), candle(1, flat), candle(2, flat), candle(3, { ...flat, high })],
+        config: config({ spreadPips: 0.6, maxHoldBars: 100 }),
+        strategy: signalAt(1, side, stop, target),
+      });
+      expect(result.trades[0]).toMatchObject({ exitReason: reason, exitPrice: price });
+    },
+  );
 
   it('never looks ahead when computing indicators', () => {
     const candles = Array.from({ length: 50 }, (_, index) =>
@@ -261,6 +467,7 @@ describe('backtesting engine', () => {
     });
     const strategy: BacktestStrategy = {
       id: 'boundary-signals',
+      implementationVersion: '1',
       name: 'Boundary signals',
       description: 'Emits a signal just before and nine signals after the split.',
       warmupBars: 1,
@@ -268,7 +475,8 @@ describe('backtesting engine', () => {
         if (
           context.index !== 143 &&
           (context.index < 146 || context.index > 170 || (context.index - 146) % 3 !== 0)
-        ) return null;
+        )
+          return null;
         const price = context.candles[context.index]!.close;
         return {
           side: 'buy',
@@ -297,6 +505,7 @@ describe('backtesting engine', () => {
     });
     const strategy: BacktestStrategy = {
       id: 'boundary-loss',
+      implementationVersion: '1',
       name: 'Boundary loss',
       description: 'Emits one pre-split losing signal and ten profitable out-of-sample signals.',
       warmupBars: 1,
@@ -304,7 +513,8 @@ describe('backtesting engine', () => {
         if (
           context.index !== 143 &&
           (context.index < 146 || context.index > 173 || (context.index - 146) % 3 !== 0)
-        ) return null;
+        )
+          return null;
         const price = context.candles[context.index]!.close;
         return {
           side: 'buy',

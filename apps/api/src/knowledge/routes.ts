@@ -64,6 +64,7 @@ function errorResponse(reply: FastifyReply, error: KnowledgeError): FastifyReply
     TOOL_UNAVAILABLE: { status: 503, message: 'The required local PDF or OCR tool is unavailable.' },
     SANDBOX_UNAVAILABLE: { status: 503, message: 'The local extraction sandbox is unavailable.' },
     RESOURCE_LIMIT_UNAVAILABLE: { status: 503, message: 'The local extraction resource limiter is unavailable.' },
+    AGGREGATE_LIMIT_UNAVAILABLE: { status: 503, message: 'PDF and image extraction is unavailable until aggregate resource containment is verified.' },
     EXTRACTION_TIMEOUT: { status: 422, message: 'Local extraction timed out.' },
     EXTRACTION_EMPTY: { status: 422, message: 'Local extraction found no text.' },
     EXTRACTION_FAILED: { status: 422, message: 'Local extraction failed.' },
@@ -126,6 +127,9 @@ export async function registerKnowledgeRoutes(
       try { filename = decodeURIComponent(rawName); } catch { throw new KnowledgeError('INVALID_INPUT'); }
       const type = sourceType(filename, rawType);
       if (!type) throw new KnowledgeError('INVALID_INPUT');
+      if (type === 'application/pdf' || type === 'image/png' || type === 'image/jpeg') {
+        throw new KnowledgeError('AGGREGATE_LIMIT_UNAVAILABLE');
+      }
       const result = await owner(request, options.store).submit(true, [{
         label: filename, type, bytes: request.body,
       }]);
