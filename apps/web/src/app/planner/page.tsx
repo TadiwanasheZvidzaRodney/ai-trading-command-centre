@@ -7,7 +7,7 @@ import { PlannerSetup, type TradeParams } from '@/components/PlannerSetup';
 import { PositionSizeCalculator } from '@/components/PositionSizeCalculator';
 import { RiskSummary } from '@/components/RiskSummary';
 import { api } from '@/lib/api';
-import { usePaperAccount, usePaperPositions, useRiskLimits } from '@/lib/hooks';
+import { usePaperAccount, useRiskLimits } from '@/lib/hooks';
 
 interface CalculationResult {
   quantity: number;
@@ -30,7 +30,6 @@ interface ValidationResult {
 
 export default function PlannerPage() {
   const account = usePaperAccount();
-  const positions = usePaperPositions();
   const limits = useRiskLimits();
 
   const [params, setParams] = useState<TradeParams | null>(null);
@@ -43,8 +42,6 @@ export default function PlannerPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const accountBalance = account.data?.equity ?? 10000;
-  const openPositions = positions.data?.positions ?? [];
-  const dailyPnL = account.data?.dailyPnL ?? 0;
 
   // Calculate when params change
   const handleParamsChange = useCallback(
@@ -115,7 +112,7 @@ export default function PlannerPage() {
 
       void validatePlan();
     },
-    [accountBalance, openPositions, dailyPnL],
+    [accountBalance],
   );
 
   const handleSubmit = useCallback(
@@ -155,7 +152,7 @@ export default function PlannerPage() {
         setIsSubmitting(false);
       }
     },
-    [accountBalance, account],
+    [account],
   );
 
   // isLoading is determined by individual component loading states
