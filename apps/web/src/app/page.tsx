@@ -13,6 +13,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import Link from 'next/link';
+import { Connections } from '../components/mt5/Connections';
 import { ProviderTable } from '@/components/ProviderTable';
 import {
   useAuthStatus,
@@ -85,6 +86,8 @@ export default function OverviewPage() {
           <span className="badge info">Single user</span>
         </div>
       </section>
+
+      <Connections compact />
 
       <div className="grid grid-4">
         <Stat
