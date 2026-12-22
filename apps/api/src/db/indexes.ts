@@ -51,6 +51,7 @@ async function ensureIndex(
 
 export async function ensureIndexes(db: Db): Promise<void> {
   await Promise.all([
+    ensureIndex(db, 'mt5_devices', { ownerId: 1, _id: 1 }, { name: 'mt5_owner_devices' }),
     ensureIndex(db, 'users', { username: 1 }, { unique: true }),
     ensureIndex(db, 'sessions', { tokenHash: 1 }, { unique: true }),
     ensureIndex(db, 'sessions', { expiresAt: 1 }, { expireAfterSeconds: 0 }),
