@@ -1,6 +1,6 @@
 'use client';
 
-import type { CandleSeries, InstrumentSymbol, Timeframe } from '@atc/shared';
+import type { CandleSeries, Timeframe } from '@atc/shared';
 import type { TechnicalIndicators } from '@atc/technical-analysis';
 import type { IChartApi, ISeriesApi, UTCTimestamp } from 'lightweight-charts';
 import { useEffect, useRef, useState } from 'react';
@@ -200,7 +200,7 @@ export function ChartWithIndicators({
         });
         ema9Series.setData(
           technical.indicators.ema_9
-            .map((value: any, i: number): DataPoint => ({
+            .map((value, i): DataPoint => ({
               time: Math.floor(series.candles[i]!.time / 1000) as UTCTimestamp,
               value: value?.value ?? 0,
             }))
@@ -229,7 +229,7 @@ export function ChartWithIndicators({
         const bbData = technical.indicators.bbands_20_2;
         bbUpperSeries.setData(
           bbData
-            .map((value: any, i: number): DataPoint => ({
+            .map((value, i): DataPoint => ({
               time: Math.floor(series.candles[i]!.time / 1000) as UTCTimestamp,
               value: value?.upper ?? 0,
             }))
@@ -237,7 +237,7 @@ export function ChartWithIndicators({
         );
         bbMiddleSeries.setData(
           bbData
-            .map((value: any, i: number): DataPoint => ({
+            .map((value, i): DataPoint => ({
               time: Math.floor(series.candles[i]!.time / 1000) as UTCTimestamp,
               value: value?.middle ?? 0,
             }))
@@ -245,7 +245,7 @@ export function ChartWithIndicators({
         );
         bbLowerSeries.setData(
           bbData
-            .map((value: any, i: number): DataPoint => ({
+            .map((value, i): DataPoint => ({
               time: Math.floor(series.candles[i]!.time / 1000) as UTCTimestamp,
               value: value?.lower ?? 0,
             }))
@@ -295,7 +295,7 @@ export function ChartWithIndicators({
         const macdData = technical.indicators.macd;
         macdSeries.setData(
           macdData
-            .map((value: any, i: number): DataPoint => ({
+            .map((value, i): DataPoint => ({
               time: Math.floor(series.candles[i]!.time / 1000) as UTCTimestamp,
               value: value?.macd ?? 0,
             }))
@@ -303,7 +303,7 @@ export function ChartWithIndicators({
         );
         signalSeries.setData(
           macdData
-            .map((value: any, i: number): DataPoint => ({
+            .map((value, i): DataPoint => ({
               time: Math.floor(series.candles[i]!.time / 1000) as UTCTimestamp,
               value: value?.signal ?? 0,
             }))
@@ -353,7 +353,7 @@ export function ChartWithIndicators({
         const stochData = technical.indicators.stochastic_14_3_3;
         stochasticKSeries.setData(
           stochData
-            .map((value: any, i: number): DataPoint => ({
+            .map((value, i): DataPoint => ({
               time: Math.floor(series.candles[i]!.time / 1000) as UTCTimestamp,
               value: value?.k ?? 0,
             }))
@@ -361,7 +361,7 @@ export function ChartWithIndicators({
         );
         stochasticDSeries.setData(
           stochData
-            .map((value: any, i: number): DataPoint => ({
+            .map((value, i): DataPoint => ({
               time: Math.floor(series.candles[i]!.time / 1000) as UTCTimestamp,
               value: value?.d ?? 0,
             }))

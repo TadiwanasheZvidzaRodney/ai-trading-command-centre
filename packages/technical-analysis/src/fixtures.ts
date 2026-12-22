@@ -77,7 +77,6 @@ export function createXauUsdRanging(): Candle[] {
   let timestamp = 1609459200000; // Jan 1, 2021
   const supportLevel = 2650;
   const resistanceLevel = 2680;
-  const midpoint = (supportLevel + resistanceLevel) / 2;
 
   for (let i = 0; i < 55; i++) {
     // Oscillate between support and resistance

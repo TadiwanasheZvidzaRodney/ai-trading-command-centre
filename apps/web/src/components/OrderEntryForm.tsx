@@ -12,7 +12,7 @@ export interface OrderEntryFormProps {
   onOrderCreated: () => Promise<void>;
 }
 
-export function OrderEntryForm({ accountBalance, onOrderCreated }: OrderEntryFormProps) {
+export function OrderEntryForm({ onOrderCreated }: OrderEntryFormProps) {
   const [expanded, setExpanded] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -8,7 +8,7 @@ export class LocalFallbackProvider extends BaseAIProvider {
     return true;
   }
 
-  async analyze(prompt: string, temperature?: number): Promise<string> {
+  async analyze(prompt: string, _temperature?: number): Promise<string> {
     return this.generateFactsOnlyReport(prompt);
   }
 

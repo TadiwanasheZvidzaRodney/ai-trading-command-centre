@@ -154,7 +154,6 @@ function fixtures(
   } = {},
 ): Fixtures {
   const quoteResult = overrides.quoteResult ?? quote();
-  const candleResult = overrides.candleResult ?? candles();
 
   return {
     marketData: {

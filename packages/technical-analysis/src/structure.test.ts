@@ -17,7 +17,7 @@ import {
   createSmallSample,
   createFlatSample,
 } from './fixtures';
-import { atr, adx } from './indicators';
+import { adx } from './indicators';
 
 describe('detectSwingHighLow', () => {
   it('should detect swing highs and lows in trending up data', () => {
@@ -140,7 +140,7 @@ describe('clusterLevels', () => {
   it('should cluster nearby resistance levels', () => {
     const candles = createEurUsdTrendingUp();
     const swings = detectSwingHighLow(candles, 5);
-    const { resistance, support } = clusterLevels(swings.highs, swings.lows);
+    const { resistance } = clusterLevels(swings.highs, swings.lows);
     
     if (resistance.length > 0) {
       resistance.forEach((level) => {

@@ -233,8 +233,6 @@ export class CopilotAnalysisService implements AIAnalysisService {
     const technical =
       options.technical ??
       new TechnicalAnalysisService({
-        warn: (context: Record<string, unknown>, message: string) =>
-          options.logger?.warn?.(context, message),
         error: (context: Record<string, unknown>, message: string) =>
           options.logger?.error?.(context, message),
       });

@@ -36,12 +36,14 @@ export class AuthService {
           _id: AUTH_STATE_ID, id: freshId(), username, passwordHash,
           generation: freshId(), createdAt: now, updatedAt: now,
         });
+        return;
       } catch (error) {
         if ((error as { code?: number }).code !== 11000) throw error;
-        const winner = await this.collection.findOne({ _id: AUTH_STATE_ID });
-        if (!winner || winner.username !== username || winner.passwordHash !== passwordHash) {
-          throw new Error('AUTH_CONFIG_CONFLICT');
-        }
+      }
+      // A concurrent seed won. Check its configuration without exposing database error details.
+      const winner = await this.collection.findOne({ _id: AUTH_STATE_ID });
+      if (!winner || winner.username !== username || winner.passwordHash !== passwordHash) {
+        throw new Error('AUTH_CONFIG_CONFLICT');
       }
       return;
     }

@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import type { InstrumentSymbol, OrderSide, RiskConfig } from '@atc/shared';
+import type { InstrumentSymbol, RiskConfig } from '@atc/shared';
 import type {
   AccountState,
   RiskEngineConfig,

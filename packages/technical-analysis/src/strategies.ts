@@ -89,12 +89,11 @@ export function evaluateStrategy(rule: StrategyRule, ctx: IndicatorContext): boo
       ${rule.entry_condition_code}
     `;
 
-    // eslint-disable-next-line no-new-func
     const fn = new Function(...Object.keys(strategyContext), functionBody);
     const result = fn(...Object.values(strategyContext));
 
     return result === true;
-  } catch (error) {
+  } catch {
     // Strategy evaluation failed; return false
     return false;
   }

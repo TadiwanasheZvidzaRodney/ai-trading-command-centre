@@ -276,7 +276,7 @@ describe('PaperTradingEngine', () => {
         idempotencyKey: 'test-1',
       });
 
-      const exec = engine.executeOrder(order.id, 1.0500, 1.0501, new Date().toISOString());
+      engine.executeOrder(order.id, 1.0500, 1.0501, new Date().toISOString());
       const positions = engine.getOpenPositions();
       const positionId = positions[0]!.id;
 

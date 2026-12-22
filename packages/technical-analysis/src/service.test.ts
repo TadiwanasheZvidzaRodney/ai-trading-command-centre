@@ -373,7 +373,7 @@ describe('TechnicalAnalysisService - Data Consistency', () => {
     const result = await service.analyze('EUR/USD', '4h', candles);
 
     const expectedLength = candles.length;
-    Object.entries(result.indicators).forEach(([name, indicator]) => {
+    Object.values(result.indicators).forEach((indicator) => {
       expect(indicator).toHaveLength(expectedLength);
     });
   });
