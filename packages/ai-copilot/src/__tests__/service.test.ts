@@ -1,12 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   AIAnalysisService,
-  GeminiProvider,
-  OllamaProvider,
-  LocalFallbackProvider,
-  PromptBuilder,
-  InputSanitizer,
-  ReportFormatter,
 } from '../index.js';
 import type { AnalysisRequest, Evidence } from '../types.js';
 
