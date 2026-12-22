@@ -1,0 +1,73 @@
+import { mt5SnapshotSchema } from '@atc/shared';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { Db } from 'mongodb';
+import { z } from 'zod';
+import { AppError, UnauthorizedError } from '../errors.js';
+import { ObserverService } from './service.js';
+
+const base = '/api/v1/mt5';
+const pair = z.strictObject({
+  name: z.string().trim().min(1).max(64),
+  symbol: mt5SnapshotSchema.shape.symbol,
+});
+const open = z.strictObject({ nonce: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/) });
+const owner = (r: FastifyRequest) => {
+  if (r.auth?.mode !== 'session') throw new UnauthorizedError();
+  return r.auth.user.id;
+};
+const id = (r: FastifyRequest) => z.object({ id: z.uuid() }).parse(r.params).id;
+
+export function registerMt5Routes(app: FastifyInstance, db: Db) {
+  const service = new ObserverService(db);
+  const identities = new WeakMap<
+    FastifyRequest,
+    Awaited<ReturnType<ObserverService['authenticate']>>
+  >();
+  function device(r: FastifyRequest) {
+    const d = identities.get(r);
+    if (!d) throw new UnauthorizedError();
+    return d;
+  }
+  const limit = app.createRateLimit({
+    max: 60,
+    timeWindow: 60000,
+    keyGenerator: (r) => 'mt5:' + device(r)._id,
+  });
+  const config = {
+    verifyObserver: async (r: FastifyRequest) => {
+      identities.set(r, await service.authenticate(r.headers.authorization));
+      const result = await limit(r);
+      if (!result.isAllowed && result.isExceeded)
+        throw new AppError(429, 'MT5_RATE_LIMIT', 'Device rate limit exceeded');
+    },
+  };
+  app.register(
+    async (scope) => {
+      scope.addHook('onRequest', async (_r, reply) => {
+        reply.header('cache-control', 'no-store');
+      });
+      scope.post('/devices', async (r, reply) => {
+        const created = await service.pair(owner(r), pair.parse(r.body));
+        r.log.info({ deviceId: created.id }, 'MT5 device paired');
+        return reply.code(201).send(created);
+      });
+      scope.get('/devices', async (r) => service.list(owner(r)));
+      scope.get('/devices/:id/status', async (r) => service.read(owner(r), id(r)));
+      for (const action of ['rotate', 'revoke']) {
+        scope.post('/devices/:id/' + action, async (r) => {
+          const result = await service.change(owner(r), id(r), action === 'rotate');
+          r.log.info({ deviceId: result.id, action }, 'MT5 credential changed');
+          return result;
+        });
+      }
+      const ingest = { config, bodyLimit: 16384 };
+      scope.post('/streams', ingest, async (r) =>
+        service.open(device(r), open.parse(r.body).nonce),
+      );
+      scope.post('/snapshots', ingest, async (r) =>
+        service.accept(device(r), mt5SnapshotSchema.parse(r.body)),
+      );
+    },
+    { prefix: base },
+  );
+}
