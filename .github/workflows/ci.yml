@@ -35,19 +35,42 @@ jobs:
       ENABLE_SCHEDULER: 'false'
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
 
       - run: npm ci
 
-      - run: npm run lint
+      - run: npm run lint -- --max-warnings=0
 
       - run: npm run typecheck
 
-      - run: npm test
+      - name: Prepare isolated integration test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap poppler-utils
+          bash scripts/ci-mongo.sh
+
+      - name: Run full suite including integration tests
+        env:
+          MONGODB_UNKNOWN_COMMIT_TEST: '1'
+          MONGODB_SERVER_RESTART_TEST: '1'
+          MONGODB_SCHEDULER_RESTART_TEST: '1'
+          ATC_MONGO_TOOLS_BACKUP_TEST: '1'
+        run: |
+          npm test -- --maxWorkers=2 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/tests.json"
+          node -e 'const r = require(process.env.RUNNER_TEMP + "/tests.json");
+            if (r.numPendingTests || r.numTodoTests || r.numPassedTests !== r.numTotalTests)
+              throw Error("CI requires every test to run and pass")'
+
+      - name: Remove integration databases
+        if: always()
+        run: |
+          for id in ${PAPER_MONGO_ID:-} ${BACKTEST_MONGO_ID:-}; do
+            docker rm -fv "$id"
+          done
 
       - run: npm run build
