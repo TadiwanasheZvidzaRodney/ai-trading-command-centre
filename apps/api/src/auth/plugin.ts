@@ -101,7 +101,8 @@ export async function registerAuth(
     if (config.verifyObserver) {
       if (
         request.method !== 'POST' ||
-        (url !== '/api/v1/mt5/streams' && url !== '/api/v1/mt5/snapshots') ||
+        (url !== '/api/v1/mt5/streams' && url !== '/api/v1/mt5/snapshots' &&
+          url !== '/api/v1/mt5/candles') ||
         request.headers.cookie !== undefined ||
         env.AUTH_MODE !== 'session'
       ) {
