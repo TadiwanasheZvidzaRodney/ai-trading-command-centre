@@ -1,8 +1,8 @@
 'use client';
 
-import type { Structure, PatternDetection } from '@atc/technical-analysis';
+import type { Structure } from '@atc/technical-analysis';
 import { TrendingDown, TrendingUp } from 'lucide-react';
-import { formatIndicator, formatTime, formatTrend, getTrendLabel } from '@/lib/format';
+import { formatIndicator, formatTime, getTrendLabel } from '@/lib/format';
 
 export function StructurePanel({ structure }: { structure: Structure | null }) {
   if (!structure) {
@@ -58,8 +58,9 @@ export function StructurePanel({ structure }: { structure: Structure | null }) {
         ) : (
           <div className="levels-list">
             {support_levels
-              .sort((a: any, b: any) => b.touches - a.touches)
-              .map((level: any, idx: number) => (
+              .slice()
+              .sort((a, b) => b.touches - a.touches)
+              .map((level, idx) => (
                 <div key={idx} className="level-item">
                   <div className="level-price mono">{formatIndicator(level.price, 4)}</div>
                   <div className="level-meta">
@@ -82,8 +83,9 @@ export function StructurePanel({ structure }: { structure: Structure | null }) {
         ) : (
           <div className="levels-list">
             {resistance_levels
-              .sort((a: any, b: any) => b.touches - a.touches)
-              .map((level: any, idx: number) => (
+              .slice()
+              .sort((a, b) => b.touches - a.touches)
+              .map((level, idx) => (
                 <div key={idx} className="level-item">
                   <div className="level-price mono">{formatIndicator(level.price, 4)}</div>
                   <div className="level-meta">
