@@ -17,11 +17,12 @@ import { analyzeStructure } from './structure';
 import { detectPatterns } from './patterns';
 import { evaluateStrategies } from './strategies';
 
-/**
- * Technical analysis service
- */
+interface AnalysisLogger {
+  error(context: { error: unknown; instrument?: string; timeframe?: string }, message: string): void;
+}
+
 export class TechnicalAnalysisService {
-  constructor(private logger?: any) {}
+  constructor(private logger?: AnalysisLogger) {}
 
   /**
    * Analyze candles and return all indicators
@@ -148,7 +149,7 @@ export class TechnicalAnalysisService {
  * Create a default instance with logging
  */
 export function createTechnicalAnalysisService(
-  logger?: any
+  logger?: AnalysisLogger
 ): TechnicalAnalysisService {
   return new TechnicalAnalysisService(logger);
 }
