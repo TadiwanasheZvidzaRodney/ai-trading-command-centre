@@ -104,6 +104,30 @@ export function DeviceCard({
             </div>
           )}
           {d.state !== 'revoked' && (
+            <details>
+              <summary>Closed candle history</summary>
+              <p>Last saved candle open · UTC</p>
+              {(['M1', 'M5', 'M15', 'H1'] as const).map((tf) => {
+                const checkpoint = d.history?.[tf];
+                return (
+                  <div key={tf} className={styles.row}>
+                    <b>{tf}</b>
+                    <span>
+                      {checkpoint
+                        ? new Date(checkpoint.through * 1000)
+                            .toISOString()
+                            .slice(0, 16)
+                            .replace('T', ' ') +
+                          ' · ' +
+                          checkpoint.basis
+                        : 'No history'}
+                    </span>
+                  </div>
+                );
+              })}
+            </details>
+          )}
+          {d.state !== 'revoked' && (
             <BrokerRisk key={d.broker?.accountCurrency} device={d} fresh={view.fresh} />
           )}
           {d.state !== 'revoked' && (
@@ -218,7 +242,7 @@ function Workspace({ compact }: { compact: boolean }) {
           <summary>How to connect MT5</summary>
           <ol>
             <li>
-              Attach ATC Observer 0.3.0 to your demo gold chart with the matching login, server and
+              Attach ATC Observer 0.4.0 to your demo gold chart with the matching login, server and
               symbol.
             </li>
             <li>
