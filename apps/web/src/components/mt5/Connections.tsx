@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { ArrowUpRight, Plus, Radio, RefreshCw, MonitorSmartphone } from 'lucide-react';
 import { useAuthStatus } from '../../lib/hooks';
 import { connection, spread, type Device } from '../../lib/mt5';
+import { BrokerRisk } from './BrokerRisk';
 import { DeviceDialog, type Action } from './DeviceDialog';
 import { useDevices } from './useDevices';
 import styles from './connections.module.css';
@@ -101,6 +102,9 @@ export function DeviceCard({
               <span>UTC</span>
               <span>{d.receivedAtUtc}</span>
             </div>
+          )}
+          {d.state !== 'revoked' && (
+            <BrokerRisk key={d.broker?.accountCurrency} device={d} fresh={view.fresh} />
           )}
           {d.state !== 'revoked' && (
             <div className={styles.actions}>
@@ -214,7 +218,7 @@ function Workspace({ compact }: { compact: boolean }) {
           <summary>How to connect MT5</summary>
           <ol>
             <li>
-              Attach ATC Observer 0.2.0 to your demo gold chart with the matching login, server and
+              Attach ATC Observer 0.3.0 to your demo gold chart with the matching login, server and
               symbol.
             </li>
             <li>
