@@ -17,8 +17,13 @@ start_replica() {
     sleep 1
   done
   docker exec "$id" mongosh --quiet 'mongodb://127.0.0.1:27017/?directConnection=true&serverSelectionTimeoutMS=30000' --eval "
-    assert.commandWorked(rs.initiate({_id:'$name',members:[{_id:0,host:'127.0.0.1:27017'}]}));
-    assert.soon(() => db.hello().isWritablePrimary, 'no writable primary', 30000);
+    const result = rs.initiate({_id:'$name',members:[{_id:0,host:'127.0.0.1:27017'}]});
+    if (!result.ok) throw new Error(JSON.stringify(result));
+    const deadline = Date.now() + 30000;
+    while (!db.hello().isWritablePrimary) {
+      if (Date.now() >= deadline) throw new Error('no writable primary');
+      sleep(250);
+    }
   " >&2
   uri="mongodb://$port/?replicaSet=$name&directConnection=true"
 }
