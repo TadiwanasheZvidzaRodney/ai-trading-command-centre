@@ -8,7 +8,17 @@ string StringSubstr(string s,int pos,int len=-1) { return pos>=StringLen(s)?"":s
 string IntegerToString(long value) { return std::to_string(value); }
 #include "../Include/ATC/Observer/Delivery.mqh"
 
+long StringToInteger(string value) { return std::stol(value); }
+#include "../Include/ATC/Observer/History.mqh"
+
 int main() {
+  assert(AtcWindowStart(100)==53 && AtcWindowStart(48)==1 && AtcWindowStart(1)==1);
+  long rev=-1, stamp=-1;
+  string prefix="ATC1 BARS id 1 M5 ";
+  assert(AtcBarReceipt(prefix+"0 0",prefix,rev,stamp) && rev==0 && stamp==0);
+  assert(AtcBarReceipt(prefix+"5 1760000000",prefix,rev,stamp) && rev==5 && stamp==1760000000);
+  assert(!AtcBarReceipt(prefix+"5 bad",prefix,rev,stamp));
+  assert(!AtcBarReceipt("ATC1 BARS id 1 H1 1 1760000000",prefix,rev,stamp));
   string id="12345678-1234-4321-8123-123456789abc", token=id+"."+string(43,'a');
   assert(AtcSettings("https://demo.example.com",token));
   for(auto origin:{"http://demo.test","https://bad.test/path","https://good.test@bad.test","https://bad.test\n"})
