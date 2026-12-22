@@ -7,7 +7,6 @@ import { detectPatterns } from './patterns';
 import {
   createSmallSample,
   createEurUsdTrendingUp,
-  createGbpUsdTrendingDown,
   createBullishPatternSample,
   createBearishPatternSample,
   createEngulfingBullishSample,
