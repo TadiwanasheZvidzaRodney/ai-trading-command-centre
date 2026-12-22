@@ -38,3 +38,9 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
+
+# MT5 terminal credentials, local exports and compiled programs
+ATC-Observer.cfg
+ATC-Observer-*.json
+ATC-Observer-*.json.tmp
+*.ex5
