@@ -1,8 +1,9 @@
-import type { Mt5Observation } from '@atc/shared';
+import type { Mt5Observation, Mt5Frame, HistoryProgress } from '@atc/shared';
 
 export const devicesPath = '/api/v1/mt5/devices';
 export const signedOut = 'atc:session-ended';
 export type Device = {
+  history?: Partial<Record<Mt5Frame, HistoryProgress>>;
   broker?: Mt5Observation['broker'] | null;
   id: string;
   name: string;

@@ -272,3 +272,32 @@ it('publishes changed specs and clears them when omitted by the next snapshot', 
   await send({ sequence: 3, tick: undefined });
   expect((await status()).json().broker).toBeNull();
 });
+
+it('limits history checkpoints to the paired device and reads to the owner', async () => {
+  const { device, payload, path } = await streaming();
+  const batch = {
+    version: 1,
+    symbol: sample.symbol,
+    streamId: payload.streamId,
+    generation: payload.generation,
+    timeframe: 'M5',
+    basis: 'bid',
+    digits: 2,
+    offsetMinutes: 120,
+    revision: 0,
+    bars: [],
+  };
+  const send = (extra: Row = {}) =>
+    post('/candles', { ...device, 'x-atc-receipt': 'v1' }, { ...batch, ...extra });
+  expect((await send()).body).toBe(
+    'ATC1 BARS ' + payload.streamId + ' ' + payload.generation + ' M5 0 0',
+  );
+  expect((await send({ symbol: 'EURUSD' })).statusCode).toBe(403);
+  expect((await send({ generation: 20 })).statusCode).toBe(409);
+  expect((await send({ timeframe: 'D1' })).statusCode).toBe(400);
+  expect((await post('/candles', owner, batch)).statusCode).toBe(401);
+  const url = prefix + path + '/candles?timeframe=M5';
+  expect((await app.inject({ url, headers: device })).statusCode).toBe(401);
+  expect((await app.inject({ url, headers: { cookie: 'atc_session=bob' } })).statusCode).toBe(404);
+  expect((await app.inject({ url: url + '&limit=999', headers: owner })).statusCode).toBe(400);
+});

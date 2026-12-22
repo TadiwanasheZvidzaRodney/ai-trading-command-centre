@@ -10,7 +10,11 @@ import {
   ValidationError,
 } from '../errors.js';
 
-interface Device {
+import { progress, type Checkpoint } from './history.js';
+import type { Mt5Frame } from '@atc/shared';
+
+export interface Device {
+  history?: Partial<Record<Mt5Frame, Checkpoint>>;
   _id: string;
   ownerId: string;
   name: string;
@@ -74,6 +78,7 @@ function status(d: Device, now: number) {
     ageMs,
     quoteAgeMs,
     quote: d.quote,
+    history: progress(d),
     broker: d.last?.broker ?? null,
     quoteState: !d.quote
       ? 'absent'

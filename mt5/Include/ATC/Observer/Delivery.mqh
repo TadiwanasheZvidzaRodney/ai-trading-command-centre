@@ -57,6 +57,10 @@ public:
       state="Opening stream";
    }
 
+   bool HistoryReady() { return !paused && stream!="" && frame=="" && lastAck>0; }
+   string StreamId() { return stream; }
+   string Generation() { return generation; }
+
    string Path()
    {
       return stream=="" ? "/api/v1/mt5/streams" : "/api/v1/mt5/snapshots";
