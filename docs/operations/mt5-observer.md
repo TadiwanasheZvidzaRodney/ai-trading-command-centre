@@ -1,10 +1,10 @@
-# ATC Observer 0.1.0
+# ATC Observer 0.3.0
 
-This release runs locally in desktop MT5. It has no trading, remote control or HTTP code. The web dashboard will not update yet. One chart instance samples the latest broker quote every three seconds. Samples cannot reconstruct tick history.
+This demo EA runs locally by default. Optional HTTPS uploads send observations only. There are no trading or remote control functions. The web dashboard will not update yet. One chart instance samples the latest broker quote every three seconds. Samples cannot reconstruct tick history.
 
 ## Install on a demo terminal
 
-1. Open the MT5 data folder. Copy `mt5/Experts/ATC_Observer.mq5` into `MQL5/Experts`. Open it in MetaEditor and compile with F7. Record the build number and any errors or warnings.
+1. Open the MT5 data folder. Copy `mt5/Experts/ATC_Observer.mq5` into `MQL5/Experts`. Copy the entire `mt5/Include/ATC` directory to `MQL5/Include/ATC`. Open the EA in MetaEditor and compile with F7. Record the build number and any errors or warnings.
 2. Leave automated trading and DLL access disabled. Log in to a demo account. Open a dedicated gold chart, since the EA writes to the chart comment.
 3. Attach ATC_Observer. Set ExpectedDemoLogin and ExpectedServer locally to the exact demo account number and broker server. Avoid sharing input presets. These identifiers stay out of the JSON. No password is needed.
 4. Set GoldSymbol to the exact chart symbol including suffixes. The EA requires XAU base currency and USD profit currency. Missing broker metadata stops initialization. The allowed characters are ASCII letters, digits, dot, underscore, dash and #.
@@ -36,4 +36,50 @@ The synthetic fixture has a spread of 25 points. Replace the final argument with
 
 Local files use mt5ObservationSchema in packages/shared/src/mt5.ts. The optional tick is absent for heartbeats. brokerTimeRaw is an ISO local timestamp with millisecond precision and no timezone suffix. Spread points equal (ask minus bid) divided by point. The observation time is UTC.
 
-The future authenticated ingestion route uses mt5SnapshotSchema, which also requires streamId, generation and sequence. Do not invent these locally. The server must separately validate device ownership, symbol mapping, replay protection and clock freshness before using the observation.
+The authenticated ingestion route uses mt5SnapshotSchema, which also requires streamId, generation and sequence. Do not invent these locally. The server must separately validate device ownership, symbol mapping, replay protection and clock freshness before using the observation.
+
+## Optional HTTPS transport
+
+1. Deploy the matching [ingestion routes](mt5-ingestion.md) to staging and pair the gold symbol. Verify the canonical origin has a valid TLS certificate, requires no redirect and preserves the Authorization and X-ATC-Receipt headers. Never use a login page or URL shortener. Do not enable uploads on an unverified proxy.
+2. Under the terminal's MQL5/Files directory create ATC-Observer.cfg as UTF-8 without a BOM, with Windows CRLF line endings. Line 1 is the exact lowercase HTTPS origin, for example https://api.example.com, without a path, port or trailing slash. Line 2 is the complete pairing credential including the device UUID and dot, without the Bearer prefix. This is a plaintext secret. Restrict the file to your OS account, exclude it from backups and do not share it. Use one instance per terminal.
+3. In MT5 Options → Expert Advisors allow WebRequest for that exact HTTPS origin. Leave trading and DLL permissions disabled. EnableUpload defaults to false. Turn it on only for a paired demo terminal. File export remains independent. The Strategy Tester cannot run uploads.
+4. Look for Stream ready, followed by Acknowledged #1. Check the corresponding owner status endpoint. Compare the raw symbol, timestamp, prices and spread. A receipt proves server acceptance only. A null offset still makes time unverified.
+5. To stop, set EnableUpload to false. Revoke the device and remove the local configuration and allowlist entry when retiring the terminal.
+
+### Delivery behaviour
+
+Each three-second timer callback makes at most one blocking POST with a 1.5 second timeout. A boot nonce identifies stream retries. A new instance waits 61 seconds if another stream is active. Changed ticks and connectivity changes trigger snapshots. Unchanged observations act as heartbeats after roughly 15 seconds. Scheduling depends on terminal load. Tick time stays unchanged.
+
+With X-ATC-Receipt set to v1, successful replies are ASCII text, either ATC1 STREAM followed by UUID and generation or ATC1 ACK followed by UUID, generation and sequence. Fields use single spaces. JSON remains the default. A bad receipt pauses delivery until reinitialization.
+
+Timeouts, 408, 429 and server errors use exponential backoff from 3 to 60 seconds plus up to 500 ms jitter. Numeric Retry-After seconds can extend this interval. A nonnumeric Retry-After falls back to 60 seconds. Retry bytes are identical for up to 20 seconds. A connectivity change or expired frame supersedes the pending sample with a new sequence. No backlog is replayed. On authentication failure, validation error, snapshot conflict or a returned redirect, investigate and reinitialize. There is no application-level redirect handler. Check the terminal's own redirect behaviour before staging use.
+
+### Verification
+
+Run the following from the repository root. The C++ adapter exercises the same delivery state machine without a broker, network or credentials. It cannot verify MetaEditor syntax, terminal file handling or HTTP behaviour.
+
+```sh
+g++ -std=c++17 -Wall -Werror mt5/Tests/delivery.cpp -o /tmp/atc-delivery && /tmp/atc-delivery
+npm test -- apps/api/src/mt5 packages/shared/src/mt5.test.ts
+```
+
+Before release, compile in MetaEditor. Verify local-only startup without a file, invalid configuration rejection, successful staging receipts and heartbeat timestamps. Interrupt connectivity for two minutes and check recovery with no queued history. Restart, rotate the credential, verify the old credential stops working and confirm secrets never appear in logs.
+
+## 0.3.0 · Broker specifications and demo budget
+
+Deploy the API and shared schema before updating MT5. The previous strict validator rejects the additional broker field. Version 0.2.0 terminals still work with the new API but do not supply the data needed to estimate size. No new environment variable, account login upload, trading permission or database migration is required.
+
+When a demo quote is available, the Observer reads the contract, tick size, profitable and losing tick values, allowed volume range and step, stop and freeze levels, and base, profit, margin and account currencies. A changed specification changes the delivery key, even for an unchanged tick. Missing properties suppress the broker block. The latest accepted message replaces the previous specification, including clearing it when absent. The quote may remain visible as historical context. Unsupported currency codes, inconsistent grids or invalid values require investigation before sizing.
+
+In MT5 connections, expand **Broker specs & demo risk**. The inputs stay in local component state. No account balance is collected. Use the account currency for equity and round-trip commission per lot, quote price units for entry-to-stop distance and whole ticks for total additional adverse slippage. Commission and slippage start at zero and must be set for cost estimates. The distance already includes spread. For a buy, measure from entry ask to exit bid. For a sell, measure from entry bid to exit ask. The remaining distance after spread must be positive and meet the reported stop level in points.
+
+The preview multiplies the number of adverse ticks including slippage by the loss tick value per lot, then adds commission per lot. It floors the budget divided by this loss to the volume step, caps at the maximum, and rechecks the estimated loss. A minimum lot above budget is rejected. Freeze level is displayed for reference. There is no margin, liquidity, aggregate exposure, swap, order permission or gap simulation. The preview cannot authorise trades or alter paper sizing. A current quote does not independently verify the broker's conversion rate.
+
+### Terminal verification
+
+- Compile in MetaEditor, then compare each reported field with the demo symbol specification and account currency. Confirm that point and tick size are distinct where applicable. Check the loss tick value against a demo OrderCalcProfit result for a valid volume and known stop distance in both directions.
+- With synthetic USD inputs of 20 equity, 1% risk, 2.00 price distance, 0.01 tick size, 1 USD loss per tick per lot, 0.01 minimum and zero costs, expect a 0.20 USD budget and a 2 USD minimum loss. No size should be returned.
+- Confirm a valid broker change updates the card. Stop uploads, disconnect or supply an unverified broker offset. Verify no size remains available. Check a legacy Observer and a rotated credential.
+- To roll back, disable uploads or restore the 0.2.0 EA before reverting the API. Keep the device credential local.
+
+[MT5 symbol property reference](https://www.mql5.com/en/docs/constants/environment_state/marketinfoconstants) · [Stop level and spread conventions](https://www.mql5.com/en/book/automation/symbols/symbols_spreads_levels)

@@ -67,15 +67,27 @@ describe('MT5 Observer v1', () => {
       false,
     );
   });
-  it('keeps the local EA dependency-free and without order or network calls', () => {
-    const source = readFileSync(
-      new URL('../../../mt5/Experts/ATC_Observer.mq5', import.meta.url),
-      'utf8',
+  it('limits the demo EA to opt-in telemetry and no trade calls', () => {
+    const read = (path: string) =>
+      readFileSync(new URL('../../../mt5/' + path, import.meta.url), 'utf8');
+    const source = read('Experts/ATC_Observer.mq5');
+    const transport = read('Include/ATC/Observer/Delivery.mqh');
+    const all = source + '\n' + transport + '\n' + read('Include/ATC/Observer/History.mqh');
+    expect(all.match(/#include[^\n]+/g)).toEqual([
+      '#include <ATC\\Observer\\Delivery.mqh>',
+      '#include <ATC\\Observer\\History.mqh>',
+    ]);
+    expect(all).not.toMatch(
+      /#\s*import|\b(OrderSend(Async)?|CTrade|Socket\w+|SendMail|SendNotification)\b/i,
     );
-    expect(source).not.toMatch(
-      /#\s*(include|import)|\b(OrderSend(Async)?|CTrade|WebRequest|Socket\w+|SendMail|SendNotification)\b/i,
-    );
+    expect(all.match(/\bWebRequest\s*\(/g)).toHaveLength(1);
+    expect(source).toContain('input bool EnableHistory=false');
+    expect(source).toContain('CopyRates(_Symbol,tf,start,count,rates)');
+    expect(source).toContain('input bool EnableUpload = false');
+    expect(source).toContain('if(EnableUpload) Upload(json,key)');
     expect(source).toContain('ACCOUNT_TRADE_MODE_DEMO');
     expect(source).toContain('EventKillTimer()');
+    expect(source).toContain('MQL_TESTER');
+    expect(source).not.toMatch(/(?:Print|Comment)\([^;]*deviceToken/);
   });
 });

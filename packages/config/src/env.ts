@@ -84,6 +84,7 @@ export const envSchema = z
       .refine(isValidTimeZone, 'DEFAULT_TIMEZONE must be a valid IANA timezone'),
 
     TRADING_MODE: z.enum(['research', 'paper']).default('research'),
+    MT5_OBSERVER_ENABLED: booleanString('false'),
     LIVE_TRADING_ENABLED: booleanString('false'),
 
     MARKET_DATA_QUOTE_PROVIDER: z.enum(['swissquote', 'twelvedata', 'oanda']).default('swissquote'),
@@ -126,6 +127,13 @@ export const envSchema = z
     PAPER_EVAL_INTERVAL_SECONDS: z.coerce.number().int().min(10).max(3600).default(60),
   })
   .superRefine((env, ctx) => {
+    if (env.MT5_OBSERVER_ENABLED && env.AUTH_MODE !== 'session') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['MT5_OBSERVER_ENABLED'],
+        message: 'MT5 Observer requires session authentication.',
+      });
+    }
     if (env.PRIVATE_KNOWLEDGE_ENABLED) {
       if (env.AUTH_MODE !== 'session') {
         ctx.addIssue({

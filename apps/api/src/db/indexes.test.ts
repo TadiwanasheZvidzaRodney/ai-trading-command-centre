@@ -90,6 +90,14 @@ function fakeDb(): Db {
 }
 
 describe('ensureIndexes', () => {
+  it('creates the MT5 owner index once', async () => {
+    const db = fakeDb();
+    await ensureIndexes(db);
+    await ensureIndexes(db);
+    const indexes = await db.collection('mt5_devices').indexes();
+    expect(indexes.filter((index) => index.name === 'mt5_owner_devices')).toHaveLength(1);
+  });
+
   it('repairs a legacy unique index that predates the partial filter', async () => {
     const db = fakeDb();
     await db.collection('paper_orders').createIndex({ idempotencyKey: 1 }, { unique: true });

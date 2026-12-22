@@ -1,0 +1,303 @@
+import { createEnv } from '@atc/config';
+import type { FastifyInstance } from 'fastify';
+import type { Db } from 'mongodb';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildServer } from '../server.js';
+import { ObserverService } from './service.js';
+import { readFileSync } from 'node:fs';
+
+const sample = JSON.parse(
+  readFileSync(new URL('../../../../mt5/Fixtures/observation.json', import.meta.url), 'utf8'),
+);
+const env = {
+  NODE_ENV: 'test',
+  MONGODB_URI: 'mongodb://localhost:27017',
+  SESSION_SECRET: 'test-session-secret-at-least-32-characters-long',
+  AUTH_MODE: 'session',
+  AUTH_USERNAME: 'owner',
+  AUTH_PASSWORD_HASH: '$2b$12$' + 'a'.repeat(53),
+  ENABLE_SCHEDULER: 'false',
+};
+const owner = { cookie: 'atc_session=alice; atc_csrf=x', 'x-csrf-token': 'x' };
+const prefix = '/api/v1/mt5';
+const pairing = { name: 'Gold demo', symbol: sample.symbol };
+const open = { nonce: '0123456789abcdef' };
+type Row = Record<string, unknown>;
+
+// Model only the single-document predicates used by the Observer store.
+function database() {
+  const rows: Row[] = [];
+  const match = (query: Row) => (row: Row) =>
+    Object.entries(query).every(([key, value]) => {
+      const actual =
+        key === 'last.sequence' ? ((row.last as Row | null)?.sequence ?? null) : row[key];
+      if (value && typeof value === 'object' && '$ne' in value) return actual !== value.$ne;
+      return actual === value;
+    });
+  const collection = {
+    insertOne: vi.fn(async (row: Row) => {
+      rows.push(structuredClone(row));
+      return { acknowledged: true };
+    }),
+    findOne: vi.fn(async (q: Row) => structuredClone(rows.find(match(q)) ?? null)),
+    find: (q: Row) => ({ toArray: async () => structuredClone(rows.filter(match(q))) }),
+    updateOne: vi.fn(async (q: Row, change: { $set: Row; $inc?: Row }) => {
+      const row = rows.find(match(q));
+      if (!row) return { matchedCount: 0 };
+      Object.assign(row, structuredClone(change.$set));
+      if (change.$inc) row.generation = Number(row.generation) + 1;
+      return { matchedCount: 1 };
+    }),
+  };
+  const db = {
+    collection: (name: string) => (name === 'mt5_devices' ? collection : {}),
+  } as unknown as Db;
+  return { db, collection, rows };
+}
+
+let app: FastifyInstance;
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await app?.close();
+});
+async function setup(enabled = true) {
+  const store = database();
+  app = await buildServer({
+    env: createEnv({ ...env, MT5_OBSERVER_ENABLED: String(enabled) }),
+    db: { db: store.db, ping: async () => true },
+    logger: false,
+  });
+  await app.ready();
+  vi.spyOn(app.sessionService!, 'resolve').mockImplementation(async (token: string) => ({
+    mode: 'session',
+    user: { id: token, username: token },
+  }));
+  return store;
+}
+function post(path: string, headers: Record<string, string>, payload: object = {}) {
+  return app.inject({ method: 'POST', url: prefix + path, headers, payload });
+}
+async function paired() {
+  const store = await setup();
+  const result = await post('/devices', owner, pairing);
+  expect(result.statusCode).toBe(201);
+  expect(result.headers['cache-control']).toBe('no-store');
+  const { id, credential } = result.json();
+  const device = { authorization: 'Bearer ' + credential };
+  const path = '/devices/' + id;
+  const status = () => app.inject({ url: prefix + path + '/status', headers: owner });
+  return { ...store, id, device, path, status };
+}
+async function streaming() {
+  const p = await paired();
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse(sample.observedAtUtc));
+  const opened = await post('/streams', p.device, open);
+  expect(opened.statusCode, opened.body).toBe(200);
+  const payload = { ...sample, ...opened.json(), sequence: 1 };
+  const send = (changes: Row = {}) => post('/snapshots', p.device, { ...payload, ...changes });
+  return { ...p, payload, send };
+}
+
+describe('MT5 session and device boundary', () => {
+  it('defaults off and requires session mode', async () => {
+    expect(createEnv(env).MT5_OBSERVER_ENABLED).toBe(false);
+    expect(() =>
+      createEnv({ ...env, AUTH_MODE: 'disabled', MT5_OBSERVER_ENABLED: 'true' }),
+    ).toThrow(/MT5 Observer/);
+    await setup(false);
+    expect((await post('/devices', owner, pairing)).statusCode).toBe(404);
+  });
+  it('enforces owner, CSRF, and write-only credentials', async () => {
+    const { device, path, rows } = await paired();
+    expect((await post('/devices', { cookie: owner.cookie }, pairing)).statusCode).toBe(403);
+    expect((await post('/streams', owner, open)).statusCode).toBe(401);
+    expect((await post('/streams', { ...owner, ...device }, open)).statusCode).toBe(401);
+    expect((await post('/snapshots', {})).statusCode).toBe(401);
+    for (const url of [prefix + '/devices', '/api/v1/tasks', prefix + path + '/status']) {
+      expect((await app.inject({ url, headers: device })).statusCode).toBe(401);
+    }
+    const stranger = { ...owner, cookie: 'atc_session=bob; atc_csrf=x' };
+    expect((await post(path + '/rotate', stranger)).statusCode).toBe(404);
+    expect(
+      (await app.inject({ url: prefix + path + '/status', headers: stranger })).statusCode,
+    ).toBe(404);
+    const listed = await app.inject({ url: prefix + '/devices', headers: owner });
+    expect(listed.json()[0].state).toBe('awaiting');
+    expect(listed.body).not.toMatch(/credential|verifier|ownerId/);
+    expect(JSON.stringify(rows)).not.toContain(device.authorization.split('.')[1]);
+  });
+  it('rotates and revokes immediately including a write already authenticated', async () => {
+    const { device, path, db, payload } = await streaming();
+    const service = new ObserverService(db);
+    const pending = await service.authenticate(device.authorization);
+    const rotated = await post(path + '/rotate', owner);
+    await expect(service.accept(pending, payload)).rejects.toMatchObject({ statusCode: 409 });
+    expect((await post('/streams', device, open)).statusCode).toBe(401);
+    const next = { authorization: 'Bearer ' + rotated.json().credential };
+    expect((await post('/streams', next, open)).statusCode).toBe(200);
+    expect((await post('/snapshots', next, payload)).statusCode).toBe(409);
+    expect((await post(path + '/revoke', owner)).statusCode).toBe(200);
+    expect((await post('/streams', next, open)).statusCode).toBe(401);
+  });
+  it('bounds device traffic separately from IP limits', async () => {
+    const { device } = await paired();
+    for (let i = 0; i < 60; i++)
+      expect((await post('/streams', device, open)).statusCode).toBe(200);
+    expect((await post('/streams', device, open)).statusCode).toBe(429);
+  });
+});
+
+describe('MT5 ingestion', () => {
+  it('fences old streams and does not bump liveness on replay', async () => {
+    const { send, payload, device, status } = await streaming();
+    expect((await post('/streams', device, open)).json().streamId).toBe(payload.streamId);
+    const other = { nonce: 'abcdef0123456789' };
+    expect((await post('/streams', device, other)).statusCode).toBe(409);
+    expect((await send()).json().duplicate).toBe(false);
+    vi.mocked(Date.now).mockReturnValue(Date.now() + 61000);
+    expect((await send()).json().duplicate).toBe(true);
+    expect((await status()).json().state).toBe('offline');
+    expect((await post('/streams', device, other)).json().generation).toBe(2);
+    expect((await send()).statusCode).toBe(409);
+  });
+  it('retains the last quote across heartbeats and tracks its age separately', async () => {
+    const { send, status } = await streaming();
+    await send();
+    expect((await status()).json()).toMatchObject({
+      state: 'connected',
+      quoteState: 'fresh',
+      quote: { spreadPoints: '25' },
+      quoteAgeMs: 500,
+    });
+    vi.mocked(Date.now).mockReturnValue(Date.now() + 16000);
+    await send({ sequence: 2, tick: undefined, observedAtUtc: new Date(Date.now()).toISOString() });
+    expect((await status()).json()).toMatchObject({
+      ageMs: 0,
+      quoteState: 'stale',
+      quoteAgeMs: 16500,
+    });
+    await send({
+      sequence: 3,
+      tick: undefined,
+      terminalConnected: false,
+      observedAtUtc: new Date(Date.now()).toISOString(),
+    });
+    expect((await status()).json().state).toBe('disconnected');
+  });
+  it('rejects bad payloads, symbol changes, clock skew and older quotes', async () => {
+    const { send, status } = await streaming();
+    expect((await send({ accountMode: 'real' })).statusCode).toBe(400);
+    expect((await send({ symbol: 'EURUSD' })).statusCode).toBe(403);
+    expect((await send({ padding: 'x'.repeat(17000) })).statusCode).toBe(413);
+    expect((await send({ observedAtUtc: '2021-01-01T00:00:00Z' })).statusCode).toBe(400);
+    expect((await send({ sequence: 2 })).statusCode).toBe(200);
+    expect((await send()).statusCode).toBe(409);
+    expect((await send({ sequence: 2, eaVersion: '0.2.0' })).statusCode).toBe(409);
+    expect(
+      (
+        await send({
+          sequence: 3,
+          tick: { ...sample.tick, brokerTimeRaw: '2026-12-22T10:14:00.000' },
+        })
+      ).statusCode,
+    ).toBe(409);
+    expect((await status()).json().quoteAgeMs).toBe(500);
+  });
+  it('returns 503 without a receipt or error details on failed persistence', async () => {
+    const { collection, send, status } = await streaming();
+    collection.updateOne.mockRejectedValueOnce(new Error('secret'));
+    const result = await send();
+    expect(result.statusCode).toBe(503);
+    expect(result.body).not.toContain('secret');
+    expect((await status()).json().state).toBe('awaiting');
+  });
+});
+
+it('does not classify an unknown broker offset as fresh', async () => {
+  const { send, status } = await streaming();
+  expect((await send({ tick: { ...sample.tick, utcOffsetMinutes: null } })).statusCode).toBe(200);
+  expect((await status()).json()).toMatchObject({ quoteAgeMs: null, quoteState: 'unverified' });
+});
+
+it('guards against two writers that read the same watermark', async () => {
+  const { db, device, payload, status } = await streaming();
+  const service = new ObserverService(db);
+  const first = await service.authenticate(device.authorization);
+  const second = await service.authenticate(device.authorization);
+  await service.accept(second, { ...payload, sequence: 2 });
+  await expect(service.accept(first, payload)).rejects.toMatchObject({ statusCode: 409 });
+  expect((await status()).json().quote.spreadPoints).toBe('25');
+});
+
+it('binds compact MT5 receipts to the committed stream, generation and sequence', async () => {
+  const { device, collection } = await paired();
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse(sample.observedAtUtc));
+  const headers = { ...device, 'x-atc-receipt': 'v1' };
+  const response = await post('/streams', headers, open);
+  expect(response.headers['content-type']).toContain('text/plain');
+  const stream = (await post('/streams', device, open)).json();
+  expect(response.body).toBe('ATC1 STREAM ' + stream.streamId + ' ' + stream.generation);
+  const frame = { ...sample, ...stream, sequence: 17 };
+  const ack = 'ATC1 ACK ' + stream.streamId + ' ' + stream.generation + ' 17';
+  for (let i = 0; i < 2; i++) expect((await post('/snapshots', headers, frame)).body).toBe(ack);
+  expect((await post('/snapshots', device, frame)).json().duplicate).toBe(true);
+  collection.updateOne.mockRejectedValueOnce(new Error('storage unavailable'));
+  const failure = await post('/snapshots', headers, { ...frame, sequence: 18 });
+  expect(failure.statusCode).toBe(503);
+  expect(failure.body).not.toContain('ATC1 ACK');
+});
+
+it('publishes changed specs and clears them when omitted by the next snapshot', async () => {
+  const { send, status } = await streaming();
+  const broker = {
+    baseCurrency: 'XAU',
+    profitCurrency: 'USD',
+    marginCurrency: 'USD',
+    accountCurrency: 'USD',
+    tickSize: '0.01000000',
+    tickValueLoss: '1.000000000000',
+    tickValueProfit: '1.000000000000',
+    volumeMin: '0.01000000',
+    volumeStep: '0.01000000',
+    volumeMax: '50.00000000',
+    contractSize: '100.00000000',
+    stopsLevel: 10,
+    freezeLevel: 5,
+  };
+  expect((await send({ broker })).statusCode).toBe(200);
+  expect((await status()).json().broker).toEqual(broker);
+  expect((await send({ broker: { ...broker, volumeMin: '0' }, sequence: 2 })).statusCode).toBe(400);
+  expect((await send({ broker: { ...broker, stopsLevel: 50 }, sequence: 2 })).statusCode).toBe(200);
+  expect((await status()).json().broker.stopsLevel).toBe(50);
+  await send({ sequence: 3, tick: undefined });
+  expect((await status()).json().broker).toBeNull();
+});
+
+it('limits history checkpoints to the paired device and reads to the owner', async () => {
+  const { device, payload, path } = await streaming();
+  const batch = {
+    version: 1,
+    symbol: sample.symbol,
+    streamId: payload.streamId,
+    generation: payload.generation,
+    timeframe: 'M5',
+    basis: 'bid',
+    digits: 2,
+    offsetMinutes: 120,
+    revision: 0,
+    bars: [],
+  };
+  const send = (extra: Row = {}) =>
+    post('/candles', { ...device, 'x-atc-receipt': 'v1' }, { ...batch, ...extra });
+  expect((await send()).body).toBe(
+    'ATC1 BARS ' + payload.streamId + ' ' + payload.generation + ' M5 0 0',
+  );
+  expect((await send({ symbol: 'EURUSD' })).statusCode).toBe(403);
+  expect((await send({ generation: 20 })).statusCode).toBe(409);
+  expect((await send({ timeframe: 'D1' })).statusCode).toBe(400);
+  expect((await post('/candles', owner, batch)).statusCode).toBe(401);
+  const url = prefix + path + '/candles?timeframe=M5';
+  expect((await app.inject({ url, headers: device })).statusCode).toBe(401);
+  expect((await app.inject({ url, headers: { cookie: 'atc_session=bob' } })).statusCode).toBe(404);
+  expect((await app.inject({ url: url + '&limit=999', headers: owner })).statusCode).toBe(400);
+});

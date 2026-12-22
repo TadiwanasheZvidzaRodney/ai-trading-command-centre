@@ -1,0 +1,183 @@
+.stack,
+.details,
+.device,
+.grid {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr));
+  align-items: start;
+}
+.row,
+.actions,
+.flags,
+.kicker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.row {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.row > div {
+  min-width: 0;
+}
+.row :is(h2, h3, p),
+.stack p,
+.empty h3 {
+  margin: 0;
+}
+.actions button,
+.row a,
+.modal button {
+  min-height: 44px;
+  min-width: 44px;
+}
+.kicker {
+  color: var(--accent);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  font-weight: 650;
+  gap: 6px;
+}
+.device {
+  padding: 20px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.device h3,
+.device b,
+.details time {
+  color: var(--text);
+}
+.device h3 {
+  font-size: 19px;
+  margin-top: 5px;
+}
+.flags {
+  font-size: 12px;
+}
+.prices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 16px 0;
+  border-block: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.prices dd {
+  margin: 4px 0 0;
+  font: 600 clamp(16px, 2vw, 23px) var(--font-mono);
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+.prices[data-fresh='true'] dd {
+  color: var(--text);
+}
+.prices[data-fresh='true'] > div:first-child dd {
+  color: var(--accent);
+}
+.prices small {
+  display: block;
+  color: var(--text-muted);
+  font: 12px var(--font-sans);
+  letter-spacing: 0;
+  margin-top: 4px;
+}
+.details {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  gap: 8px;
+}
+.details .actions {
+  margin-top: 8px;
+}
+.empty {
+  text-align: center;
+  padding: 42px 18px;
+}
+.empty svg {
+  color: var(--accent);
+  margin-bottom: 12px;
+}
+.empty p {
+  max-width: 46ch;
+  margin: 8px auto;
+  color: var(--text-muted);
+}
+.stack summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.stack li {
+  margin: 8px 0;
+  color: var(--text-muted);
+}
+.modal {
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  width: min(460px, 94vw);
+  max-height: 90dvh;
+  overflow: auto;
+  margin: auto;
+  padding: 20px;
+  overflow-wrap: anywhere;
+}
+.modal::backdrop {
+  background: #03070dd9;
+}
+.modal h2 {
+  font-size: 18px;
+}
+.modal .stack {
+  margin-top: 16px;
+}
+.modal label {
+  display: grid;
+  gap: 6px;
+}
+.modal input,
+.code {
+  font-size: 16px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  padding: 12px;
+  width: 100%;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+.code {
+  font: 14px/1.6 var(--font-mono);
+  user-select: all;
+}
+.modal p {
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+.modal [role='alert'] {
+  color: var(--negative);
+}
+@media (max-width: 540px) {
+  .device,
+  .modal {
+    padding: 14px;
+  }
+  .prices {
+    gap: 8px;
+  }
+  .prices dd {
+    font-size: clamp(13px, 4vw, 18px);
+  }
+  .actions {
+    gap: 8px;
+  }
+}

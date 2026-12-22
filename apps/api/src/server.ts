@@ -27,6 +27,7 @@ import {
 import { registerIntelligenceRoutes } from './intelligence/routes.js';
 import { loggerOptions } from './logger.js';
 import { MongoMarketDataStore } from './market/repository.js';
+import { registerMt5Routes } from './mt5/routes.js';
 import { registerMarketRoutes } from './market/routes.js';
 import { registerSystemRoutes } from './system/routes.js';
 import { registerTechnicalRoutes } from './technical/routes.js';
@@ -241,6 +242,12 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
   await registerAuth(app, { env, db });
   await registerHealthRoutes(app, { env, db, marketData, news, calendar, aiAnalysis });
   await registerAuthRoutes(app, { env, db });
+  if (env.MT5_OBSERVER_ENABLED) {
+    if (!db.db || env.AUTH_MODE !== 'session') {
+      throw new Error('MT5 Observer requires MongoDB and session authentication');
+    }
+    registerMt5Routes(app, db.db);
+  }
   await registerMarketRoutes(app, { marketData });
   await registerTechnicalRoutes(app, { marketData, snapshots: analysisSnapshots });
   await registerTaskRoutes(app, { store: taskStore });
