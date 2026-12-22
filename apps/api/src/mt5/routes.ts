@@ -1,4 +1,5 @@
-import { mt5SnapshotSchema } from '@atc/shared';
+import { readHistory, saveHistory } from './history.js';
+import { mt5SnapshotSchema, mt5Frame, mt5HistoryBatch } from '@atc/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Db } from 'mongodb';
 import { z } from 'zod';
@@ -60,7 +61,32 @@ export function registerMt5Routes(app: FastifyInstance, db: Db) {
           return result;
         });
       }
+      scope.get('/devices/:id/candles', async (r) => {
+        const user = owner(r),
+          deviceId = id(r);
+        const query = z
+          .strictObject({
+            timeframe: mt5Frame,
+            after: z.coerce.number().int().nonnegative().default(0),
+            limit: z.coerce.number().int().min(1).max(500).default(100),
+          })
+          .parse(r.query);
+        await service.read(user, deviceId);
+        return readHistory(db, user, deviceId, query.timeframe, query.after, query.limit);
+      });
       const ingest = { config, bodyLimit: 16384 };
+      scope.post('/candles', ingest, async (r, reply) => {
+        const batch = mt5HistoryBatch.parse(r.body);
+        const ack = await saveHistory(db, device(r), batch);
+        if (r.headers['x-atc-receipt'] === 'v1') {
+          return reply
+            .type('text/plain')
+            .send(
+              `ATC1 BARS ${batch.streamId} ${batch.generation} ${batch.timeframe} ${ack.revision} ${ack.through}`,
+            );
+        }
+        return ack;
+      });
       // A bounded ASCII receipt avoids a general JSON parser in the terminal.
       // Generate it only after the same durable write used by the JSON client.
       scope.post('/streams', ingest, async (r, reply) => {
