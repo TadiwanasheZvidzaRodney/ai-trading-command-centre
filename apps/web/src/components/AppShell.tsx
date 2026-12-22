@@ -15,6 +15,7 @@ import {
   Menu,
   Newspaper,
   Settings,
+  Radio,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuthStatus, useHealth, type AuthStatusResponse } from '@/lib/hooks';
+import { signedOut } from '../lib/mt5';
 import { api } from '../lib/api';
 
 const NAV_ITEMS = [
@@ -37,6 +39,7 @@ const NAV_ITEMS = [
   { href: '/backtests', label: 'Backtests', icon: ClipboardList },
   { href: '/tasks', label: 'Tasks', icon: ListChecks },
   { href: '/knowledge', label: 'Private library', icon: LockKeyhole },
+  { href: '/mt5', label: 'MT5 connections', icon: Radio },
   { href: '/settings', label: 'Settings', icon: Settings },
 ] as const;
 
@@ -44,6 +47,7 @@ export async function signOutSession(
   navigate: (url: string) => void = (url) => window.location.assign(url),
 ): Promise<void> {
   await api.post('/api/v1/auth/logout');
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(signedOut));
   navigate('/login');
 }
 
