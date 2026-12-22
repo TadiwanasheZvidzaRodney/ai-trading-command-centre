@@ -1,12 +1,11 @@
 import type {
-  TechnicalIndicators,
   Structure,
   PatternDetection,
 } from '@atc/technical-analysis';
 import { TechnicalAnalysisService } from '@atc/technical-analysis';
 import type { MarketDataService } from '@atc/market-data';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { apiSuccess, timeframeSchema, instrumentSymbolSchema, type InstrumentSymbol, type Timeframe } from '@atc/shared';
+import { apiSuccess, timeframeSchema, instrumentSymbolSchema } from '@atc/shared';
 import { AppError } from '../errors.js';
 import { technicalQuerySchema } from './types.js';
 import { AnalysisSnapshotService } from './snapshot.js';
