@@ -1,5 +1,5 @@
 import type { Env } from '@atc/config';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
 import type { DatabaseLike } from '../db/mongo.js';
 import { SessionService } from './session.js';
@@ -11,6 +11,12 @@ import {
   isPublicRoute,
 } from './types.js';
 import type { AuthContext } from './types.js';
+
+declare module 'fastify' {
+  interface FastifyContextConfig {
+    verifyObserver?: (request: FastifyRequest) => Promise<void>;
+  }
+}
 
 function safeEqual(a: string, b: string): boolean {
   const left = Buffer.from(a);
@@ -89,7 +95,22 @@ export async function registerAuth(
   app.decorate('sessionService', sessionService);
   app.decorateRequest('auth', null);
 
-  app.addHook('onRequest', async (request) => {
+  const verifiedObservers = new WeakSet<FastifyRequest>();
+  app.addHook('onRequest', async (request, reply) => {
+    const { config, url } = request.routeOptions;
+    if (config.verifyObserver) {
+      if (
+        request.method !== 'POST' ||
+        (url !== '/api/v1/mt5/streams' && url !== '/api/v1/mt5/snapshots') ||
+        request.headers.cookie !== undefined ||
+        env.AUTH_MODE !== 'session'
+      ) {
+        return reply.code(401).send({ error: { code: 'DEVICE_AUTH_REQUIRED' } });
+      }
+      await config.verifyObserver(request);
+      verifiedObservers.add(request);
+      return;
+    }
     if (env.AUTH_MODE === 'disabled') {
       request.auth = {
         mode: 'disabled',
@@ -108,6 +129,7 @@ export async function registerAuth(
 
   app.addHook('preHandler', async (request, reply) => {
     if (request.method === 'OPTIONS') return;
+    if (verifiedObservers.has(request)) return;
     if (isPublicRoute(request.url)) return;
 
     if (!request.auth) {
