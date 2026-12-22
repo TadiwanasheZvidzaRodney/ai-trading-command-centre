@@ -73,4 +73,15 @@ jobs:
             docker rm -fv "$id"
           done
 
-      - run: npm run build
+      - name: Cache Next.js build files
+        uses: actions/cache@v5
+        with:
+          path: apps/web/.next/cache
+          key: next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('apps/web/src/**', 'apps/web/next.config.*', 'packages/*/src/**') }}
+          restore-keys: |
+            next-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
+
+      - name: Build API and web
+        run: |
+          mkdir -p apps/web/.next/cache
+          npm run build
