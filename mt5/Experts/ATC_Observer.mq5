@@ -1,6 +1,6 @@
 #property strict
-#property version "0.10"
-#property description "ATC Observer 0.1.0 | demo only | local diagnostics"
+#property version "0.20"
+#property description "ATC Observer 0.2.0 | demo only | optional HTTPS"
 
 input long   ExpectedDemoLogin = 0;
 input string ExpectedServer = "";
@@ -8,6 +8,68 @@ input string GoldSymbol = "XAUUSD";
 input bool   WriteLocalSnapshot = false;
 // Set only after checking the broker clock. 999 keeps time unverified.
 input int    BrokerUtcOffsetMinutes = 999;
+
+#include <ATC\Observer\Delivery.mqh>
+
+input bool EnableUpload = false;
+AtcDelivery delivery;
+string apiOrigin,deviceToken;
+
+bool StartUpload()
+{
+   if(MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_OPTIMIZATION)) return false;
+   int f=FileOpen("ATC-Observer.cfg",FILE_READ|FILE_TXT|FILE_ANSI,0,CP_UTF8);
+   if(f==INVALID_HANDLE) return false;
+   if(FileSize(f)>512) { FileClose(f); return false; }
+   apiOrigin=FileReadString(f);
+   deviceToken=FileReadString(f);
+   FileClose(f);
+   if(!AtcSettings(apiOrigin,deviceToken)) return false;
+   // Per-launch idempotency key, never used for authentication.
+   string nonce="boot-"+IntegerToString((long)TimeGMT())+"-"+
+                IntegerToString((long)GetTickCount64())+"-"+IntegerToString(ChartID())+
+                "-"+IntegerToString((long)GetMicrosecondCount());
+   delivery.Start(nonce);
+   return true;
+}
+
+int RetryDelay(string headers)
+{
+   StringToLower(headers);
+   int pos=StringFind("\n"+headers,"\nretry-after:");
+   if(pos<0) return 0;
+   string value=StringSubstr(headers,pos+12);
+   int end=StringFind(value,"\n");
+   if(end>=0) value=StringSubstr(value,0,end);
+   StringTrimLeft(value);
+   StringTrimRight(value);
+   if(!AtcAllowed(value,"0123456789") || StringLen(value)>8) return 60;
+   return (int)StringToInteger(value);
+}
+
+void Upload(string observation,string key)
+{
+   string payload=delivery.Next((long)GetTickCount64(),observation,key);
+   if(payload=="" || !BoundDemo()) return;
+   char data[],response[];
+   int count=StringToCharArray(payload,data,0,WHOLE_ARRAY,CP_UTF8);
+   if(count<2 || ArrayResize(data,count-1)!=count-1) return;
+   string headers="Content-Type: application/json\r\nX-ATC-Receipt: v1\r\n";
+   headers+="Authorization: Bearer "+deviceToken+"\r\n";
+   string returned;
+   ResetLastError();
+   int code=WebRequest("POST",apiOrigin+delivery.Path(),headers,1500,data,response,returned);
+   int localError=GetLastError();
+   string receipt="";
+   if(code==200 && ArraySize(response)>0 && ArraySize(response)<=128)
+   {
+      receipt=CharArrayToString(response,0,ArraySize(response),CP_UTF8);
+      if(StringLen(receipt)!=ArraySize(response)) receipt="";
+   }
+   delivery.Result((long)GetTickCount64(),code,receipt,RetryDelay(returned),
+                   (int)(GetMicrosecondCount()%501));
+   if(code==-1) delivery.state+=" | MT5 "+IntegerToString(localError);
+}
 
 string output;
 string last_error = "";
@@ -74,12 +136,13 @@ void OnTimer()
    int d = (int)digits;
    datetime now = TimeGMT();
    bool connected = (bool)TerminalInfoInteger(TERMINAL_CONNECTED);
-   string json = "{\"version\":1,\"eaVersion\":\"0.1.0\",\"accountMode\":\"demo\"";
+   string json = "{\"version\":1,\"eaVersion\":\"0.2.0\",\"accountMode\":\"demo\"";
    json += ",\"observedAtUtc\":\""+Stamp(now)+"Z\",\"terminalConnected\":";
    json += (connected ? "true" : "false");
    json += ",\"symbol\":\""+_Symbol+"\",\"digits\":"+IntegerToString(d);
    json += ",\"point\":\""+DoubleToString(point,d)+"\"";
-   string panel = "ATC Observer 0.1.0 | DEMO | LOCAL | "+_Symbol;
+   string key = connected ? "1" : "0";
+   string panel = "ATC Observer 0.2.0 | DEMO | "+_Symbol;
    panel += (connected ? "\nConnected | No valid quote" : "\nDisconnected");
    MqlTick tick = {};
    if(connected && SymbolInfoTick(_Symbol,tick) && tick.time_msc>0 &&
@@ -90,6 +153,7 @@ void OnTimer()
       string ask = DoubleToString(tick.ask,d);
       string raw = Stamp((datetime)(tick.time_msc/1000))+
                    StringFormat(".%03d",(int)(tick.time_msc%1000));
+      key+="|"+raw+"|"+bid+"|"+ask;
       string offset = "null";
       string age = "time unverified";
       if(BrokerUtcOffsetMinutes!=999)
@@ -101,19 +165,21 @@ void OnTimer()
       }
       json += ",\"tick\":{\"brokerTimeRaw\":\""+raw+"\",\"utcOffsetMinutes\":"+offset;
       json += ",\"bid\":\""+bid+"\",\"ask\":\""+ask+"\"}";
-      panel = "ATC Observer 0.1.0 | DEMO | LOCAL | "+_Symbol+"\nConnected | Bid "+bid+" Ask "+ask;
+      panel = "ATC Observer 0.2.0 | DEMO | "+_Symbol+"\nConnected | Bid "+bid+" Ask "+ask;
       panel += "\nSpread "+IntegerToString((long)MathRound((tick.ask-tick.bid)/point))+
                " points | Age "+age+"\nBroker "+raw;
    }
    json += "}";
    if(!BoundDemo()) { ReportError("Account changed"); return; }
+   if(EnableUpload) Upload(json,key);
    if(WriteLocalSnapshot && !SaveSnapshot(json))
    {
       ReportError("Snapshot write failed. Previous file may be stale.");
       return;
    }
    last_error = "";
-   Comment(panel,WriteLocalSnapshot ? "\nSaved "+output : "\nFile export off",
+   Comment(panel,"\n",EnableUpload ? delivery.state : "Upload disabled",
+           WriteLocalSnapshot ? "\nSaved "+output : "\nFile export off",
            "\nObserved ",Stamp(now),"Z");
 }
 
@@ -125,6 +191,11 @@ int OnInit()
       Print("ATC Observer: verify demo binding, XAU/USD symbol and offset");
       return INIT_PARAMETERS_INCORRECT;
    }
+   if(EnableUpload && !StartUpload())
+   {
+      Print("ATC Observer: check terminal-local configuration and execution mode");
+      return INIT_FAILED;
+   }
    output = "ATC-Observer-"+IntegerToString(ChartID())+".json";
    if(!EventSetTimer(3)) return INIT_FAILED;
    OnTimer();
@@ -134,5 +205,6 @@ int OnInit()
 void OnDeinit(const int reason)
 {
    EventKillTimer();
+   deviceToken="";
    Comment("");
 }

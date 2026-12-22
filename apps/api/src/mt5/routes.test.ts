@@ -228,3 +228,21 @@ it('guards against two writers that read the same watermark', async () => {
   await expect(service.accept(first, payload)).rejects.toMatchObject({ statusCode: 409 });
   expect((await status()).json().quote.spreadPoints).toBe('25');
 });
+
+it('binds compact MT5 receipts to the committed stream, generation and sequence', async () => {
+  const { device, collection } = await paired();
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse(sample.observedAtUtc));
+  const headers = { ...device, 'x-atc-receipt': 'v1' };
+  const response = await post('/streams', headers, open);
+  expect(response.headers['content-type']).toContain('text/plain');
+  const stream = (await post('/streams', device, open)).json();
+  expect(response.body).toBe('ATC1 STREAM ' + stream.streamId + ' ' + stream.generation);
+  const frame = { ...sample, ...stream, sequence: 17 };
+  const ack = 'ATC1 ACK ' + stream.streamId + ' ' + stream.generation + ' 17';
+  for (let i = 0; i < 2; i++) expect((await post('/snapshots', headers, frame)).body).toBe(ack);
+  expect((await post('/snapshots', device, frame)).json().duplicate).toBe(true);
+  collection.updateOne.mockRejectedValueOnce(new Error('storage unavailable'));
+  const failure = await post('/snapshots', headers, { ...frame, sequence: 18 });
+  expect(failure.statusCode).toBe(503);
+  expect(failure.body).not.toContain('ATC1 ACK');
+});

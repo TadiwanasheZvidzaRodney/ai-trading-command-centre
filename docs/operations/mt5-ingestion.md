@@ -1,6 +1,6 @@
 # MT5 Observer ingestion · staging guide
 
-This API stores the latest demo observation per device. It cannot place orders or change paper accounts. The local v0.1.0 EA still needs the HTTPS transport milestone. The dashboard is separate.
+This API stores the latest demo observation per device. It cannot place orders or change paper accounts. The [v0.2.0 EA](mt5-observer.md) supports opt-in HTTPS delivery. The dashboard is separate.
 
 ## Enable and pair
 

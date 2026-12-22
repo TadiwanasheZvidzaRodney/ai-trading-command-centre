@@ -61,12 +61,27 @@ export function registerMt5Routes(app: FastifyInstance, db: Db) {
         });
       }
       const ingest = { config, bodyLimit: 16384 };
-      scope.post('/streams', ingest, async (r) =>
-        service.open(device(r), open.parse(r.body).nonce),
-      );
-      scope.post('/snapshots', ingest, async (r) =>
-        service.accept(device(r), mt5SnapshotSchema.parse(r.body)),
-      );
+      // A bounded ASCII receipt avoids a general JSON parser in the terminal.
+      // Generate it only after the same durable write used by the JSON client.
+      scope.post('/streams', ingest, async (r, reply) => {
+        const stream = await service.open(device(r), open.parse(r.body).nonce);
+        if (r.headers['x-atc-receipt'] === 'v1') {
+          return reply
+            .type('text/plain')
+            .send(`ATC1 STREAM ${stream.streamId} ${stream.generation}`);
+        }
+        return stream;
+      });
+      scope.post('/snapshots', ingest, async (r, reply) => {
+        const observation = mt5SnapshotSchema.parse(r.body);
+        const ack = await service.accept(device(r), observation);
+        if (r.headers['x-atc-receipt'] === 'v1') {
+          return reply
+            .type('text/plain')
+            .send(`ATC1 ACK ${observation.streamId} ${observation.generation} ${ack.sequence}`);
+        }
+        return ack;
+      });
     },
     { prefix: base },
   );
