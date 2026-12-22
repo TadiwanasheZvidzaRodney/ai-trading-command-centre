@@ -2,7 +2,7 @@
  * Candle pattern detection
  */
 
-import type { Candle, PatternDetection, CandlePattern } from './types';
+import type { Candle, PatternDetection } from './types';
 
 interface CandleMetrics {
   body_size: number;
