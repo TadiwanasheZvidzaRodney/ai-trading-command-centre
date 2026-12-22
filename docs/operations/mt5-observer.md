@@ -1,4 +1,4 @@
-# ATC Observer 0.2.0
+# ATC Observer 0.3.0
 
 This demo EA runs locally by default. Optional HTTPS uploads send observations only. There are no trading or remote control functions. The web dashboard will not update yet. One chart instance samples the latest broker quote every three seconds. Samples cannot reconstruct tick history.
 
@@ -64,3 +64,22 @@ npm test -- apps/api/src/mt5 packages/shared/src/mt5.test.ts
 ```
 
 Before release, compile in MetaEditor. Verify local-only startup without a file, invalid configuration rejection, successful staging receipts and heartbeat timestamps. Interrupt connectivity for two minutes and check recovery with no queued history. Restart, rotate the credential, verify the old credential stops working and confirm secrets never appear in logs.
+
+## 0.3.0 · Broker specifications and demo budget
+
+Deploy the API and shared schema before updating MT5. The previous strict validator rejects the additional broker field. Version 0.2.0 terminals still work with the new API but do not supply the data needed to estimate size. No new environment variable, account login upload, trading permission or database migration is required.
+
+When a demo quote is available, the Observer reads the contract, tick size, profitable and losing tick values, allowed volume range and step, stop and freeze levels, and base, profit, margin and account currencies. A changed specification changes the delivery key, even for an unchanged tick. Missing properties suppress the broker block. The latest accepted message replaces the previous specification, including clearing it when absent. The quote may remain visible as historical context. Unsupported currency codes, inconsistent grids or invalid values require investigation before sizing.
+
+In MT5 connections, expand **Broker specs & demo risk**. The inputs stay in local component state. No account balance is collected. Use the account currency for equity and round-trip commission per lot, quote price units for entry-to-stop distance and whole ticks for total additional adverse slippage. Commission and slippage start at zero and must be set for cost estimates. The distance already includes spread. For a buy, measure from entry ask to exit bid. For a sell, measure from entry bid to exit ask. The remaining distance after spread must be positive and meet the reported stop level in points.
+
+The preview multiplies the number of adverse ticks including slippage by the loss tick value per lot, then adds commission per lot. It floors the budget divided by this loss to the volume step, caps at the maximum, and rechecks the estimated loss. A minimum lot above budget is rejected. Freeze level is displayed for reference. There is no margin, liquidity, aggregate exposure, swap, order permission or gap simulation. The preview cannot authorise trades or alter paper sizing. A current quote does not independently verify the broker's conversion rate.
+
+### Terminal verification
+
+- Compile in MetaEditor, then compare each reported field with the demo symbol specification and account currency. Confirm that point and tick size are distinct where applicable. Check the loss tick value against a demo OrderCalcProfit result for a valid volume and known stop distance in both directions.
+- With synthetic USD inputs of 20 equity, 1% risk, 2.00 price distance, 0.01 tick size, 1 USD loss per tick per lot, 0.01 minimum and zero costs, expect a 0.20 USD budget and a 2 USD minimum loss. No size should be returned.
+- Confirm a valid broker change updates the card. Stop uploads, disconnect or supply an unverified broker offset. Verify no size remains available. Check a legacy Observer and a rotated credential.
+- To roll back, disable uploads or restore the 0.2.0 EA before reverting the API. Keep the device credential local.
+
+[MT5 symbol property reference](https://www.mql5.com/en/docs/constants/environment_state/marketinfoconstants) · [Stop level and spread conventions](https://www.mql5.com/en/book/automation/symbols/symbols_spreads_levels)

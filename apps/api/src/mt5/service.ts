@@ -19,6 +19,7 @@ interface Device {
   generation: number;
   stream: { id: string; nonce: string; opened: number } | null;
   last: {
+    broker?: Mt5Snapshot['broker'] | null;
     sequence: number;
     digest: string;
     received: number;
@@ -73,6 +74,7 @@ function status(d: Device, now: number) {
     ageMs,
     quoteAgeMs,
     quote: d.quote,
+    broker: d.last?.broker ?? null,
     quoteState: !d.quote
       ? 'absent'
       : quoteAgeMs === null || quoteAgeMs < 0
@@ -204,6 +206,7 @@ export class ObserverService {
       throw new ValidationError('Observation outside clock window');
     if (d.last && observed < d.last.observed) throw conflict();
     const last = {
+      broker: s.broker ?? null,
       sequence: s.sequence,
       digest,
       received,

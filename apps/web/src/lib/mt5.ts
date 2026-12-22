@@ -3,6 +3,7 @@ import type { Mt5Observation } from '@atc/shared';
 export const devicesPath = '/api/v1/mt5/devices';
 export const signedOut = 'atc:session-ended';
 export type Device = {
+  broker?: Mt5Observation['broker'] | null;
   id: string;
   name: string;
   symbol: string;

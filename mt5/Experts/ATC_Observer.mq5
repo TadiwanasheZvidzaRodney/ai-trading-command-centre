@@ -1,6 +1,6 @@
 #property strict
-#property version "0.20"
-#property description "ATC Observer 0.2.0 | demo only | optional HTTPS"
+#property version "0.30"
+#property description "ATC Observer 0.3.0 | demo only | optional HTTPS"
 
 input long   ExpectedDemoLogin = 0;
 input string ExpectedServer = "";
@@ -118,6 +118,50 @@ bool SaveSnapshot(const string json)
    return FileMove(tmp,0,output,FILE_REWRITE);
 }
 
+// Never substitute reference instrument defaults for missing broker values.
+bool BrokerDecimal(ENUM_SYMBOL_INFO_DOUBLE property,int precision,string &value)
+{
+   double raw=0.0;
+   if(!SymbolInfoDouble(_Symbol,property,raw) || !MathIsValidNumber(raw) || raw<=0.0 || raw>=1e12)
+      return false;
+   value=DoubleToString(raw,precision);
+   return StringToDouble(value)>0.0;
+}
+
+bool CurrencyCode(string code)
+{
+   return StringLen(code)>=3 && StringLen(code)<=12 &&
+          AtcAllowed(code,"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+}
+
+string BrokerFields()
+{
+   string contract,tickSize,loss,profit,minimum,maximum,step;
+   string account=AccountInfoString(ACCOUNT_CURRENCY);
+   string marginCurrency=SymbolInfoString(_Symbol,SYMBOL_CURRENCY_MARGIN);
+   long stops=0,freeze=0;
+   if(!CurrencyCode(account) || !CurrencyCode(marginCurrency) ||
+      !BrokerDecimal(SYMBOL_TRADE_CONTRACT_SIZE,8,contract) ||
+      !BrokerDecimal(SYMBOL_TRADE_TICK_SIZE,8,tickSize) ||
+      !BrokerDecimal(SYMBOL_TRADE_TICK_VALUE_LOSS,12,loss) ||
+      !BrokerDecimal(SYMBOL_TRADE_TICK_VALUE_PROFIT,12,profit) ||
+      !BrokerDecimal(SYMBOL_VOLUME_MIN,8,minimum) ||
+      !BrokerDecimal(SYMBOL_VOLUME_MAX,8,maximum) ||
+      !BrokerDecimal(SYMBOL_VOLUME_STEP,8,step) ||
+      !SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL,stops) || stops<0 ||
+      !SymbolInfoInteger(_Symbol,SYMBOL_TRADE_FREEZE_LEVEL,freeze) || freeze<0)
+      return "";
+
+   // ValidSymbol already checks the chart's XAU base and USD profit currencies.
+   string data=",\"broker\":{\"baseCurrency\":\"XAU\",\"profitCurrency\":\"USD\"";
+   data+=",\"accountCurrency\":\""+account+"\",\"marginCurrency\":\""+marginCurrency+"\"";
+   data+=",\"contractSize\":\""+contract+"\",\"tickSize\":\""+tickSize+"\"";
+   data+=",\"tickValueLoss\":\""+loss+"\",\"tickValueProfit\":\""+profit+"\"";
+   data+=",\"volumeMin\":\""+minimum+"\",\"volumeMax\":\""+maximum+"\"";
+   data+=",\"volumeStep\":\""+step+"\",\"stopsLevel\":"+IntegerToString(stops);
+   return data+",\"freezeLevel\":"+IntegerToString(freeze)+"}";
+}
+
 void OnTimer()
 {
    if(!BoundDemo() || !ValidSymbol())
@@ -136,13 +180,13 @@ void OnTimer()
    int d = (int)digits;
    datetime now = TimeGMT();
    bool connected = (bool)TerminalInfoInteger(TERMINAL_CONNECTED);
-   string json = "{\"version\":1,\"eaVersion\":\"0.2.0\",\"accountMode\":\"demo\"";
+   string json = "{\"version\":1,\"eaVersion\":\"0.3.0\",\"accountMode\":\"demo\"";
    json += ",\"observedAtUtc\":\""+Stamp(now)+"Z\",\"terminalConnected\":";
    json += (connected ? "true" : "false");
    json += ",\"symbol\":\""+_Symbol+"\",\"digits\":"+IntegerToString(d);
    json += ",\"point\":\""+DoubleToString(point,d)+"\"";
    string key = connected ? "1" : "0";
-   string panel = "ATC Observer 0.2.0 | DEMO | "+_Symbol;
+   string panel = "ATC Observer 0.3.0 | DEMO | "+_Symbol;
    panel += (connected ? "\nConnected | No valid quote" : "\nDisconnected");
    MqlTick tick = {};
    if(connected && SymbolInfoTick(_Symbol,tick) && tick.time_msc>0 &&
@@ -153,7 +197,9 @@ void OnTimer()
       string ask = DoubleToString(tick.ask,d);
       string raw = Stamp((datetime)(tick.time_msc/1000))+
                    StringFormat(".%03d",(int)(tick.time_msc%1000));
-      key+="|"+raw+"|"+bid+"|"+ask;
+      string specs=BrokerFields();
+      json+=specs;
+      key+="|"+raw+"|"+bid+"|"+ask+"|"+specs;
       string offset = "null";
       string age = "time unverified";
       if(BrokerUtcOffsetMinutes!=999)
@@ -165,9 +211,10 @@ void OnTimer()
       }
       json += ",\"tick\":{\"brokerTimeRaw\":\""+raw+"\",\"utcOffsetMinutes\":"+offset;
       json += ",\"bid\":\""+bid+"\",\"ask\":\""+ask+"\"}";
-      panel = "ATC Observer 0.2.0 | DEMO | "+_Symbol+"\nConnected | Bid "+bid+" Ask "+ask;
+      panel = "ATC Observer 0.3.0 | DEMO | "+_Symbol+"\nConnected | Bid "+bid+" Ask "+ask;
       panel += "\nSpread "+IntegerToString((long)MathRound((tick.ask-tick.bid)/point))+
                " points | Age "+age+"\nBroker "+raw;
+      if(specs=="") panel+="\nBroker specifications unavailable";
    }
    json += "}";
    if(!BoundDemo()) { ReportError("Account changed"); return; }

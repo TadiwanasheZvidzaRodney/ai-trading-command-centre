@@ -246,3 +246,29 @@ it('binds compact MT5 receipts to the committed stream, generation and sequence'
   expect(failure.statusCode).toBe(503);
   expect(failure.body).not.toContain('ATC1 ACK');
 });
+
+it('publishes changed specs and clears them when omitted by the next snapshot', async () => {
+  const { send, status } = await streaming();
+  const broker = {
+    baseCurrency: 'XAU',
+    profitCurrency: 'USD',
+    marginCurrency: 'USD',
+    accountCurrency: 'USD',
+    tickSize: '0.01000000',
+    tickValueLoss: '1.000000000000',
+    tickValueProfit: '1.000000000000',
+    volumeMin: '0.01000000',
+    volumeStep: '0.01000000',
+    volumeMax: '50.00000000',
+    contractSize: '100.00000000',
+    stopsLevel: 10,
+    freezeLevel: 5,
+  };
+  expect((await send({ broker })).statusCode).toBe(200);
+  expect((await status()).json().broker).toEqual(broker);
+  expect((await send({ broker: { ...broker, volumeMin: '0' }, sequence: 2 })).statusCode).toBe(400);
+  expect((await send({ broker: { ...broker, stopsLevel: 50 }, sequence: 2 })).statusCode).toBe(200);
+  expect((await status()).json().broker.stopsLevel).toBe(50);
+  await send({ sequence: 3, tick: undefined });
+  expect((await status()).json().broker).toBeNull();
+});

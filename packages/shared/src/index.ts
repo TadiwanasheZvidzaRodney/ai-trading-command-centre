@@ -12,3 +12,4 @@ export * from './api';
 export * from './accounting';
 export * from './data-policy';
 export * from './mt5';
+export * from './mt5-risk';
