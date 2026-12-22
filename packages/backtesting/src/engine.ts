@@ -422,7 +422,6 @@ export function runBacktest(input: RunBacktestInput): BacktestRun {
       bar.time,
       'time',
     );
-    position = null;
     const lastPoint = equityCurve[equityCurve.length - 1];
     if (lastPoint) lastPoint.equity = balance;
     else equityCurve.push({ time: bar.time, equity: balance });
