@@ -72,12 +72,17 @@ describe('MT5 Observer v1', () => {
       readFileSync(new URL('../../../mt5/' + path, import.meta.url), 'utf8');
     const source = read('Experts/ATC_Observer.mq5');
     const transport = read('Include/ATC/Observer/Delivery.mqh');
-    const all = source + '\n' + transport;
-    expect(all.match(/#include[^\n]+/g)).toEqual(['#include <ATC\\Observer\\Delivery.mqh>']);
+    const all = source + '\n' + transport + '\n' + read('Include/ATC/Observer/History.mqh');
+    expect(all.match(/#include[^\n]+/g)).toEqual([
+      '#include <ATC\\Observer\\Delivery.mqh>',
+      '#include <ATC\\Observer\\History.mqh>',
+    ]);
     expect(all).not.toMatch(
       /#\s*import|\b(OrderSend(Async)?|CTrade|Socket\w+|SendMail|SendNotification)\b/i,
     );
     expect(all.match(/\bWebRequest\s*\(/g)).toHaveLength(1);
+    expect(source).toContain('input bool EnableHistory=false');
+    expect(source).toContain('CopyRates(_Symbol,tf,start,count,rates)');
     expect(source).toContain('input bool EnableUpload = false');
     expect(source).toContain('if(EnableUpload) Upload(json,key)');
     expect(source).toContain('ACCOUNT_TRADE_MODE_DEMO');
