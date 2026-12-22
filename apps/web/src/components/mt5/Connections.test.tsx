@@ -97,3 +97,30 @@ describe('MT5 device display', () => {
     expect(html).toContain('href="/mt5"');
   });
 });
+
+it('shows broker fields only with reported metadata and blocks cached estimates', () => {
+  expect(render()).toContain('Broker specs unavailable');
+  const device: Device = {
+    ...terminal,
+    broker: {
+      accountCurrency: 'EUR',
+      profitCurrency: 'USD',
+      baseCurrency: 'XAU',
+      marginCurrency: 'USD',
+      volumeMin: '0.01',
+      volumeMax: '50',
+      volumeStep: '0.01',
+      tickSize: '0.001',
+      tickValueLoss: '0.09',
+      tickValueProfit: '0.08',
+      contractSize: '100',
+      stopsLevel: 25,
+      freezeLevel: 10,
+    },
+  };
+  const html = render(device);
+  expect(html).toContain('EUR / USD / USD');
+  expect(html).toContain('25 / 10 pts');
+  expect(html).toContain('Demo equity (EUR)');
+  expect(render(device, true)).toContain('Waiting for a fresh');
+});
