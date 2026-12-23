@@ -1,6 +1,6 @@
 #property strict
-#property version "0.40"
-#property description "ATC Observer 0.4.0 | demo only | optional HTTPS"
+#property version "0.50"
+#property description "ATC Observer 0.5.0 | demo only | optional HTTPS"
 
 input long   ExpectedDemoLogin = 0;
 input string ExpectedServer = "";
@@ -211,9 +211,17 @@ bool HistorySlot()
    return true;
 }
 
+#include <ATC\Observer\Journal.mqh>
+
 void Upload(string observation,string key)
 {
-   if(HistorySlot()) return;
+   if(EnableJournal && delivery.HistoryReady())
+   {
+      int slot=journalSlot++%3;
+      if(slot==0 && SendJournal()) return;
+      if(slot==1 && HistorySlot()) return;
+   }
+   else if(HistorySlot()) return;
    string payload=delivery.Next((long)GetTickCount64(),observation,key);
    if(payload=="" || !BoundDemo()) return;
    string receipt="";
@@ -317,6 +325,11 @@ string BrokerFields()
 
 void OnTimer()
 {
+   if(EnableJournal && (!TerminalInfoInteger(TERMINAL_CONNECTED) || !BoundDemo()))
+   {
+      journalCursor=0;
+      rescan=(journalPending!="");
+   }
    if(!BoundDemo() || !ValidSymbol())
    {
       ReportError("Check demo account, server and gold symbol");
@@ -333,13 +346,13 @@ void OnTimer()
    int d = (int)digits;
    datetime now = TimeGMT();
    bool connected = (bool)TerminalInfoInteger(TERMINAL_CONNECTED);
-   string json = "{\"version\":1,\"eaVersion\":\"0.4.0\",\"accountMode\":\"demo\"";
+   string json = "{\"version\":1,\"eaVersion\":\"0.5.0\",\"accountMode\":\"demo\"";
    json += ",\"observedAtUtc\":\""+Stamp(now)+"Z\",\"terminalConnected\":";
    json += (connected ? "true" : "false");
    json += ",\"symbol\":\""+_Symbol+"\",\"digits\":"+IntegerToString(d);
    json += ",\"point\":\""+DoubleToString(point,d)+"\"";
    string key = connected ? "1" : "0";
-   string panel = "ATC Observer 0.4.0 | DEMO | "+_Symbol;
+   string panel = "ATC Observer 0.5.0 | DEMO | "+_Symbol;
    panel += (connected ? "\nConnected | No valid quote" : "\nDisconnected");
    MqlTick tick = {};
    if(connected && SymbolInfoTick(_Symbol,tick) && tick.time_msc>0 &&
@@ -364,7 +377,7 @@ void OnTimer()
       }
       json += ",\"tick\":{\"brokerTimeRaw\":\""+raw+"\",\"utcOffsetMinutes\":"+offset;
       json += ",\"bid\":\""+bid+"\",\"ask\":\""+ask+"\"}";
-      panel = "ATC Observer 0.4.0 | DEMO | "+_Symbol+"\nConnected | Bid "+bid+" Ask "+ask;
+      panel = "ATC Observer 0.5.0 | DEMO | "+_Symbol+"\nConnected | Bid "+bid+" Ask "+ask;
       panel += "\nSpread "+IntegerToString((long)MathRound((tick.ask-tick.bid)/point))+
                " points | Age "+age+"\nBroker "+raw;
       if(specs=="") panel+="\nBroker specifications unavailable";
@@ -377,6 +390,7 @@ void OnTimer()
       ReportError("Snapshot write failed. Previous file may be stale.");
       return;
    }
+   if(EnableJournal) panel+="\nDemo journal | "+journalState;
    if(EnableHistory) panel+="\nHistory | "+historyState;
    last_error = "";
    Comment(panel,"\n",EnableUpload ? delivery.state : "Upload disabled",
@@ -398,6 +412,7 @@ int OnInit()
       Print("ATC Observer: history requires upload, verified offset dates and 1-100000 bars");
       return INIT_PARAMETERS_INCORRECT;
    }
+   if(!StartJournal()) return INIT_PARAMETERS_INCORRECT;
    ArrayInitialize(revisions,-1);
    ArrayInitialize(through,0);
    ArrayInitialize(probeAfter,0);

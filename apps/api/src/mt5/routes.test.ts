@@ -122,6 +122,15 @@ describe('MT5 session and device boundary', () => {
     await setup(false);
     expect((await post('/devices', owner, pairing)).statusCode).toBe(404);
   });
+  it('keeps journal writes device-only and reads owner-only', async () => {
+    const { device, path } = await paired();
+    expect((await post('/journal', owner)).statusCode).toBe(401);
+    expect((await post('/journal', device)).statusCode).toBe(400);
+    const url = prefix + path + '/journal';
+    expect((await app.inject({ url, headers: device })).statusCode).toBe(401);
+    expect((await app.inject({ url, headers: { cookie: 'atc_session=bob' } })).statusCode).toBe(404);
+    expect((await app.inject({ url, headers: owner })).json()).toEqual({ snapshot: null });
+  });
   it('enforces owner, CSRF, and write-only credentials', async () => {
     const { device, path, rows } = await paired();
     expect((await post('/devices', { cookie: owner.cookie }, pairing)).statusCode).toBe(403);

@@ -72,11 +72,19 @@ describe('MT5 Observer v1', () => {
       readFileSync(new URL('../../../mt5/' + path, import.meta.url), 'utf8');
     const source = read('Experts/ATC_Observer.mq5');
     const transport = read('Include/ATC/Observer/Delivery.mqh');
-    const all = source + '\n' + transport + '\n' + read('Include/ATC/Observer/History.mqh');
+    const all =
+      source +
+      '\n' +
+      transport +
+      '\n' +
+      read('Include/ATC/Observer/History.mqh') +
+      read('Include/ATC/Observer/Journal.mqh');
     expect(all.match(/#include[^\n]+/g)).toEqual([
       '#include <ATC\\Observer\\Delivery.mqh>',
       '#include <ATC\\Observer\\History.mqh>',
+      '#include <ATC\\Observer\\Journal.mqh>',
     ]);
+    expect(all).toContain('input bool EnableJournal=false');
     expect(all).not.toMatch(
       /#\s*import|\b(OrderSend(Async)?|CTrade|Socket\w+|SendMail|SendNotification)\b/i,
     );
