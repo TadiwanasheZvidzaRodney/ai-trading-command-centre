@@ -1,3 +1,4 @@
+import { registerInbox } from './mt5/inbox.js';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
@@ -8,10 +9,7 @@ import { riskConfigFromEnv, type Env } from '@atc/config';
 import { CalendarService } from '@atc/economic-calendar';
 import { MarketDataError, MarketDataService } from '@atc/market-data';
 import { NewsService } from '@atc/news';
-import Fastify, {
-  type FastifyInstance,
-  type FastifyServerOptions,
-} from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { ZodError } from 'zod';
 import { registerAuth } from './auth/plugin.js';
@@ -20,10 +18,7 @@ import { registerAuthRoutes } from './auth/routes.js';
 import type { DatabaseLike } from './db/mongo.js';
 import { AppError, zodDetails } from './errors.js';
 import { registerHealthRoutes } from './health/routes.js';
-import {
-  MongoCalendarStore,
-  MongoNewsStore,
-} from './intelligence/repository.js';
+import { MongoCalendarStore, MongoNewsStore } from './intelligence/repository.js';
 import { registerIntelligenceRoutes } from './intelligence/routes.js';
 import { loggerOptions } from './logger.js';
 import { MongoMarketDataStore } from './market/repository.js';
@@ -216,8 +211,7 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
   await app.register(rateLimit, {
     max: env.RATE_LIMIT_MAX,
     timeWindow: env.RATE_LIMIT_WINDOW,
-    allowList: (request) =>
-      request.url.startsWith('/health') || request.url.startsWith('/docs'),
+    allowList: (request) => request.url.startsWith('/health') || request.url.startsWith('/docs'),
   });
 
   if (env.NODE_ENV !== 'production') {
@@ -269,6 +263,8 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
         error: (context, message) => app.log.error(context, message),
       },
     });
+    if (env.MT5_OBSERVER_ENABLED)
+      registerInbox(app, db.db, calendar, paperTrading, env.ENABLE_SCHEDULER);
     await registerPaperTradingRoutes(app, {
       db: db.db,
       env,
