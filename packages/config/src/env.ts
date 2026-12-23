@@ -85,6 +85,9 @@ export const envSchema = z
 
     TRADING_MODE: z.enum(['research', 'paper']).default('research'),
     MT5_OBSERVER_ENABLED: booleanString('false'),
+    ATC_VAPID_PUBLIC_KEY: z.string().optional(),
+    ATC_VAPID_PRIVATE_KEY: z.string().optional(),
+    ATC_VAPID_SUBJECT: z.string().optional(),
     LIVE_TRADING_ENABLED: booleanString('false'),
 
     MARKET_DATA_QUOTE_PROVIDER: z.enum(['swissquote', 'twelvedata', 'oanda']).default('swissquote'),
