@@ -7,6 +7,7 @@ import { api } from '../../lib/api';
 import { useAuthStatus } from '../../lib/hooks';
 import { devicesPath, connection, type Device } from '../../lib/mt5';
 import { useDevices } from './useDevices';
+import { SetupScanner } from './SetupScanner';
 import { PriceChart } from '../PriceChart';
 import { ChartWithIndicators } from '../ChartWithIndicators';
 import { PatternsPanel } from '../PatternsPanel';
@@ -145,21 +146,24 @@ export function Workspace({ owner, technical }: { owner: string; technical: bool
       ) : !checkpoint ? (
         <p>No closed {tf} candles received. Check history sync on the Observer.</p>
       ) : (
-        <WindowView
-          key={JSON.stringify([
-            'mt5',
-            owner,
-            device.id,
-            device.symbol,
-            tf,
-            limit,
-            checkpoint.revision,
-          ])}
-          device={device}
-          tf={tf}
-          limit={limit}
-          technical={technical}
-        />
+        <>
+          {technical && tf === 'M5' && <SetupScanner key={device.id} id={device.id} />}
+          <WindowView
+            key={JSON.stringify([
+              'mt5',
+              owner,
+              device.id,
+              device.symbol,
+              tf,
+              limit,
+              checkpoint.revision,
+            ])}
+            device={device}
+            tf={tf}
+            limit={limit}
+            technical={technical}
+          />
+        </>
       )}
     </section>
   );
