@@ -4,7 +4,7 @@ import webpush from 'web-push';
 import { z } from 'zod';
 import { hashToken } from '../auth/session.js';
 import { AppError } from '../errors.js';
-import { categories, notices, user, type Category } from './inbox.js';
+import { categories, notices, user, type Category } from './notices.js';
 
 export const endpoint = z
   .string()

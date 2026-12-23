@@ -1,42 +1,16 @@
 import { registerPush } from './push.js';
 import type { Db } from 'mongodb';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import type { CalendarService } from '@atc/economic-calendar';
 import { z } from 'zod';
 import { hashToken } from '../auth/session.js';
-import { UnauthorizedError } from '../errors.js';
+import { user, notices, type Category, type Notice } from './notices.js';
 import type { PaperTradingService } from '../paper-trading/service.js';
 import { Scanner } from './scanner.js';
 import { ObserverService } from './service.js';
 import { ledger } from './reconcile.js';
 import { reviews } from './reviews.js';
 
-export const categories = [
-  'setup',
-  'news',
-  'risk',
-  'connection',
-  'review',
-  'session',
-  'weekly',
-] as const;
-export type Category = (typeof categories)[number];
-export type Notice = {
-  _id: string;
-  ownerId: string;
-  category: Category;
-  title: string;
-  detail: string;
-  href: string;
-  created: number;
-  expires: number;
-  read: boolean;
-};
-export const notices = (db: Db) => db.collection<Notice>('mt5_notifications');
-export const user = (r: FastifyRequest) => {
-  if (r.auth?.mode !== 'session') throw new UnauthorizedError();
-  return r.auth.user.id;
-};
 const day = 86400000;
 export function openings(now: number) {
   return ['Europe/London', 'America/New_York'].flatMap((timeZone) => {
