@@ -151,12 +151,6 @@ it.skipIf(!uri)(
         throw new Error('Expected isolated primary');
       const db = client.db('journal_' + randomUUID().replaceAll('-', ''));
       if ((await db.listCollections().toArray()).length) throw new Error('Expected empty fixture');
-      const first = { revision: 0, trades: [] };
-      const saved = await saveChallenge(db, d.ownerId, first);
-      expect(await readChallenge(db, d.ownerId)).toEqual(saved);
-      expect(await readChallenge(db, 'other-owner')).toEqual(first);
-      await expect(saveChallenge(db, d.ownerId, first)).rejects.toThrow('updated elsewhere');
-      expect((await saveChallenge(db, d.ownerId, saved)).revision).toBe(2);
       const devices = db.collection<Device>('mt5_devices');
       await devices.insertOne(d);
       const reload = async () => (await devices.findOne({ _id: d._id }))!;
@@ -211,6 +205,12 @@ it.skipIf(!uri)(
         'mt5_deals',
         'mt5_devices',
       ]);
+      const first = { revision: 0, trades: [] };
+      const saved = await saveChallenge(db, d.ownerId, first);
+      expect(await readChallenge(db, d.ownerId)).toEqual(saved);
+      expect(await readChallenge(db, 'other-owner')).toEqual(first);
+      await expect(saveChallenge(db, d.ownerId, first)).rejects.toThrow('updated elsewhere');
+      expect((await saveChallenge(db, d.ownerId, saved)).revision).toBe(2);
       await db.dropDatabase();
     } finally {
       await client.close();
