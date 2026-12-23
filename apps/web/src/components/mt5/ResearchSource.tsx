@@ -31,6 +31,12 @@ export function ResearchSource({
   technical?: boolean;
 }) {
   const [broker, setBroker] = useState(false);
+  useEffect(() => {
+    const sync = () => setBroker(window.location.hash === '#mt5');
+    sync();
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
   return (
     <div className="page">
       <div className={styles.row}>
@@ -42,7 +48,14 @@ export function ResearchSource({
               key={label}
               aria-pressed={broker === Boolean(i)}
               className={'segmented-item' + (broker === Boolean(i) ? ' active' : '')}
-              onClick={() => setBroker(Boolean(i))}
+              onClick={() => {
+                setBroker(Boolean(i));
+                window.history.replaceState(
+                  window.history.state,
+                  '',
+                  window.location.pathname + window.location.search + (i ? '#mt5' : ''),
+                );
+              }}
             >
               {label}
             </button>

@@ -2,15 +2,42 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../lib/api';
-import { AppShell, SessionControls, signOutSession } from './AppShell';
+import { AppShell, SessionControls, signOutSession, sections } from './AppShell';
 
 vi.mock('@/lib/hooks', () => ({
   useAuthStatus: () => ({ data: undefined }),
   useHealth: () => ({ data: undefined }),
 }));
-vi.mock('next/navigation', () => ({ usePathname: () => '/knowledge' }));
+const route = vi.hoisted(() => ({ path: '/knowledge' }));
+vi.mock('next/navigation', () => ({ usePathname: () => route.path }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  route.path = '/knowledge';
+  vi.restoreAllMocks();
+});
+
+describe('workspace navigation', () => {
+  it('keeps every destination in one group with five primary links', () => {
+    const paths = sections.flatMap(s => s.links.map(([href]) => href));
+    expect(paths.sort()).toEqual([
+      '/', '/markets', '/calendar', '/news', '/analysis', '/copilot', '/knowledge',
+      '/backtests', '/planner', '/tasks', '/paper', '/mt5', '/journal', '/settings',
+    ].sort());
+    const html = renderToStaticMarkup(createElement(AppShell, null, 'workspace'));
+    const dock = html.split('aria-label="Mobile navigation"')[1]?.split('</nav>')[0];
+    expect(dock?.match(/href="[^"]+"/g)).toEqual([
+      'href="/"', 'href="/markets"', 'href="/analysis"', 'href="/planner"', 'href="/journal"',
+    ]);
+    expect(html).toContain('<h1>Research</h1>');
+    expect(html).toContain('aria-current="page"');
+  });
+
+  it('keeps the trading shell off the login screen', () => {
+    route.path = '/login';
+    expect(renderToStaticMarkup(createElement(AppShell, null, 'login form')))
+      .toBe('<main>login form</main>');
+  });
+});
 
 describe('session controls', () => {
   it('makes the private library reachable through site navigation', () => {

@@ -109,24 +109,6 @@ export default function NewsPage() {
 
   return (
     <div className="page">
-      <section className="hero">
-        <div>
-          <span className="pill accent">News and macro intelligence</span>
-          <h2>Source-linked headlines, tagged deterministically.</h2>
-          <p>
-            Public RSS feeds are deduplicated and tagged by currency and instrument. A
-            headline is a fact from its source; the relevance score is a keyword
-            calculation, not sentiment and not a prediction.
-          </p>
-        </div>
-        <div className="hero-badges">
-          <span className="badge ok">
-            <Rss size={12} /> Public RSS
-          </span>
-          <span className="badge info">No article bodies stored</span>
-        </div>
-      </section>
-
       {feed?.error && (
         <div className="banner error">
           <AlertTriangle size={16} />
@@ -226,7 +208,7 @@ export default function NewsPage() {
               <h3>No headlines to show</h3>
               <p>
                 {feed?.error
-                  ? 'The news provider failed. No headlines were fabricated.'
+                  ? 'The news feed is unavailable.'
                   : instrument
                     ? `No current headlines were tagged for ${instrument} at this relevance level.`
                     : 'No current headlines matched the relevance filter. Try "Any relevance".'}
@@ -242,6 +224,8 @@ export default function NewsPage() {
         </div>
       </section>
 
+      <details className="card card-body">
+        <summary>Sources and coverage</summary>
       <div className="grid grid-2">
         <section className="card">
           <div className="card-header">
@@ -346,6 +330,7 @@ export default function NewsPage() {
           </div>
         </section>
       </div>
+      </details>
     </div>
   );
 }

@@ -159,23 +159,6 @@ export default function PlannerPage() {
 
   return (
     <div className="page">
-      <section className="hero">
-        <div>
-          <span className="pill accent">Trade Planner</span>
-          <h2>Plan trades with deterministic risk calculations.</h2>
-          <p>
-            Enter your entry, stop, and target prices. The system calculates optimal position size,
-            risk-to-reward ratio, and validates against risk limits. All calculations are
-            deterministic and server-side verified.
-          </p>
-        </div>
-        <div className="hero-badges">
-          <span className="badge">Position sizing</span>
-          <span className="badge">Risk validation</span>
-          <span className="badge">Live calculations</span>
-        </div>
-      </section>
-
       {successMessage && (
         <div className="banner info">
           <span>✓ {successMessage}</span>
@@ -198,7 +181,7 @@ export default function PlannerPage() {
 
       <div className="workspace">
         {/* Sidebar - Setup */}
-        <aside className="card sidebar-card">
+        <aside className="sidebar-card">
           <PlannerSetup
             isLoading={isSubmitting}
             onParamsChange={handleParamsChange}

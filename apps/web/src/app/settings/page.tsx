@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertTriangle, Server, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Server } from 'lucide-react';
 import Link from 'next/link';
 import { MarketDataReadiness } from '@/components/MarketDataReadiness';
 import { ProviderTable } from '@/components/ProviderTable';
@@ -14,12 +14,6 @@ export default function SettingsPage() {
   if (info.error) {
     return (
       <div className="page">
-        <div className="page-header">
-          <div>
-            <h2 className="page-title">Settings</h2>
-            <p className="page-subtitle">Application configuration and provider health</p>
-          </div>
-        </div>
         <div className="banner error">
           <AlertTriangle size={16} />
           <span>
@@ -39,18 +33,6 @@ export default function SettingsPage() {
 
   return (
     <div className="page">
-      <div className="page-header">
-        <div>
-          <h2 className="page-title">Settings</h2>
-          <p className="page-subtitle">
-            Read-only configuration summary. Secrets are never sent to the browser.
-          </p>
-        </div>
-        <span className="badge ok">
-          <ShieldCheck size={12} /> Server-side only
-        </span>
-      </div>
-
       <div className="grid grid-2">
         <section className="card">
           <div className="card-header">
@@ -164,14 +146,10 @@ export default function SettingsPage() {
         </div>
         <div className="card-body stack small muted">
           <p>
-            <strong className="positive">Live execution is disabled.</strong> Setting{' '}
-            <code>LIVE_TRADING_ENABLED=true</code> makes the API refuse to start. A future
-            broker integration requires a separate review, demo verification, reconciliation,
-            idempotency and a kill switch.
+            <strong>Live trading is disabled.</strong> The MT5 Observer is read-only.
           </p>
           <p>
-            Risk limits and position sizing are deterministic server-side calculations. AI
-            output can never submit, modify or cancel an order.
+            The server checks risk limits and position sizes. Copilot cannot place or change orders.
           </p>
         </div>
       </section>
