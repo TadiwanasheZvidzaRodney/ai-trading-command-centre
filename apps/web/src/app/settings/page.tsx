@@ -1,5 +1,6 @@
 'use client';
 
+import { SystemHealth } from '@/components/mt5/SystemHealth';
 import { PushSettings } from '@/components/mt5/PushSettings';
 import { AlertTriangle, Server } from 'lucide-react';
 import Link from 'next/link';
@@ -35,7 +36,14 @@ export default function SettingsPage() {
   return (
     <div className="page">
       {auth.data?.mode === 'session' && auth.data.authenticated && auth.data.user && (
-        <PushSettings key={auth.data.user.id} owner={auth.data.user.id} />
+        <>
+          {' '}
+          <SystemHealth owner={auth.data.user.id} />{' '}
+          <details>
+            <summary>Push notifications</summary>
+            <PushSettings key={auth.data.user.id} owner={auth.data.user.id} />
+          </details>
+        </>
       )}
       <div className="grid grid-2">
         <section className="card">

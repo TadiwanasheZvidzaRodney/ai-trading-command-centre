@@ -1,3 +1,4 @@
+import { diagnostics } from './health.js';
 import { registerPush } from './push.js';
 import type { Db } from 'mongodb';
 import type { FastifyInstance } from 'fastify';
@@ -188,6 +189,10 @@ export function registerInbox(
     pending.set(id, task);
     return task;
   }
+  app.get('/api/v1/mt5/health', async (r, reply) => {
+    reply.header('cache-control', 'no-store');
+    return diagnostics(db, user(r), calendar, paper.riskConfig.eventBlackoutMinutes, enabled);
+  });
   app.get('/api/v1/mt5/inbox', async (r, reply) => {
     reply.header('cache-control', 'no-store');
     const ownerId = user(r);
