@@ -1,3 +1,4 @@
+import { ledger } from './reconcile.js';
 import { readChallenge, saveChallenge } from './challenge.js';
 import type { CalendarService } from '@atc/economic-calendar';
 import { Scanner } from './scanner.js';
@@ -64,6 +65,7 @@ export function registerMt5Routes(
         return reply.code(201).send(created);
       });
       scope.get('/devices', async (r) => service.list(owner(r)));
+      scope.get('/devices/:id/trades', async (r) => ledger(db, owner(r), id(r)));
       scope.get('/challenge', async (r) => readChallenge(db, owner(r)));
       scope.post('/challenge', async (r) => saveChallenge(db, owner(r), r.body));
       scope.get('/notifications', async (r) => {
