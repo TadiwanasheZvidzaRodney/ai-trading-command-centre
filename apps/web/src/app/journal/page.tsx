@@ -1,5 +1,6 @@
 'use client';
 
+import { Challenge } from '@/components/mt5/Challenge';
 import { DemoJournal } from '@/components/mt5/DemoJournal';
 import type { InstrumentSymbol } from '@atc/shared';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
@@ -12,14 +13,28 @@ import { usePaperAnalytics, usePaperTrades } from '@/lib/hooks';
 const INSTRUMENTS: (InstrumentSymbol | 'ALL')[] = ['ALL', 'XAU/USD', 'EUR/USD', 'GBP/USD'];
 
 export default function JournalPage() {
-  const [demo, setDemo] = useState(false);
+  const [view, setView] = useState('Paper');
   return (
     <>
       <div className="segmented" role="group" aria-label="Journal source">
-        <button className={`segmented-item ${!demo ? 'active' : ''}`} aria-pressed={!demo} onClick={() => setDemo(false)}>Paper</button>
-        <button className={`segmented-item ${demo ? 'active' : ''}`} aria-pressed={demo} onClick={() => setDemo(true)}>MT5 demo</button>
+        {['Paper', 'MT5 demo', 'Challenge'].map((label) => (
+          <button
+            key={label}
+            className={'segmented-item' + (view === label ? ' active' : '')}
+            aria-pressed={view === label}
+            onClick={() => setView(label)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
-      {demo ? <DemoJournal /> : <PaperJournal />}
+      {view === 'Challenge' ? (
+        <Challenge />
+      ) : view === 'MT5 demo' ? (
+        <DemoJournal />
+      ) : (
+        <PaperJournal />
+      )}
     </>
   );
 }
@@ -59,14 +74,17 @@ function PaperJournal() {
           <RefreshCw size={14} />
           Refresh
         </button>
-
       </div>
 
       {/* Performance Metrics */}
-      {!analytics.error && <AnalyticsMetrics analytics={analytics.data ?? null} isLoading={analytics.isLoading} />}
+      {!analytics.error && (
+        <AnalyticsMetrics analytics={analytics.data ?? null} isLoading={analytics.isLoading} />
+      )}
 
       {/* Performance Charts */}
-      {!analytics.error && <PerformanceCharts analytics={analytics.data ?? null} isLoading={analytics.isLoading} />}
+      {!analytics.error && (
+        <PerformanceCharts analytics={analytics.data ?? null} isLoading={analytics.isLoading} />
+      )}
 
       {/* Trades Table with Filters */}
       <div>

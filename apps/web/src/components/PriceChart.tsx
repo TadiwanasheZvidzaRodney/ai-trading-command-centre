@@ -1,5 +1,6 @@
 'use client';
 
+import { annotate, type Pattern } from './mt5/annotations';
 import type { CandleSeries } from '@atc/shared';
 import type { IChartApi, ISeriesApi, UTCTimestamp } from 'lightweight-charts';
 import { useEffect, useRef, useState } from 'react';
@@ -10,11 +11,13 @@ function isIntraday(timeframe: CandleSeries['timeframe']): boolean {
 }
 
 export function PriceChart({
+  setup,
   series,
   pricePrecision,
   tickSize,
   captureIdentity,
 }: {
+  setup?: Pattern;
   series: CandleSeries;
   pricePrecision: number;
   tickSize: number;
@@ -38,9 +41,8 @@ export function PriceChart({
     let resizeObserver: ResizeObserver | null = null;
 
     async function mount() {
-      const { CandlestickSeries, HistogramSeries, createChart } = await import(
-        'lightweight-charts'
-      );
+      const lib = await import('lightweight-charts');
+      const { CandlestickSeries, HistogramSeries, createChart } = lib;
       if (cancelled || !container) return;
 
       chart = createChart(container, {
@@ -49,8 +51,7 @@ export function PriceChart({
         layout: {
           background: { color: 'transparent' },
           textColor: '#94a3b8',
-          fontFamily:
-            'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
           fontSize: 11,
         },
         grid: {
@@ -114,14 +115,13 @@ export function PriceChart({
             time: Math.floor(candle.time / 1000) as UTCTimestamp,
             value: candle.volume ?? 0,
             color:
-              candle.close >= candle.open
-                ? 'rgba(34, 197, 94, 0.32)'
-                : 'rgba(239, 68, 68, 0.32)',
+              candle.close >= candle.open ? 'rgba(34, 197, 94, 0.32)' : 'rgba(239, 68, 68, 0.32)',
           })),
         );
       }
 
       chart.timeScale().fitContent();
+      annotate(chart, candleSeries, lib, series.candles, setup);
       chartRef.current = chart;
       setChartReady(true);
 
@@ -149,7 +149,7 @@ export function PriceChart({
       chart?.remove();
       chart = null;
     };
-  }, [series, pricePrecision, tickSize]);
+  }, [setup, series, pricePrecision, tickSize]);
 
   if (series.candles.length === 0) {
     return (
@@ -162,7 +162,11 @@ export function PriceChart({
 
   return (
     <div>
-      {chartError && <p className="banner error" role="alert">{chartError}</p>}
+      {chartError && (
+        <p className="banner error" role="alert">
+          {chartError}
+        </p>
+      )}
       <div
         ref={containerRef}
         className="price-chart"
@@ -171,20 +175,32 @@ export function PriceChart({
       />
       {captureIdentity && (
         <div className="snapshot-capture">
-          <button type="button" className="btn btn-secondary" disabled={!chartReady || !!chartError} onClick={() => {
-            try {
-              if (!chartRef.current) throw new Error('Chart not ready');
-              setCapture(captureChartLocally(chartRef.current));
-            } catch {
-              setChartError('Local chart capture failed. Please try again after reloading the report.');
-            }
-          }}>Capture chart locally</button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={!chartReady || !!chartError}
+            onClick={() => {
+              try {
+                if (!chartRef.current) throw new Error('Chart not ready');
+                setCapture(captureChartLocally(chartRef.current));
+              } catch {
+                setChartError(
+                  'Local chart capture failed. Please try again after reloading the report.',
+                );
+              }
+            }}
+          >
+            Capture chart locally
+          </button>
           <p>Capture stays in this browser; it is not uploaded.</p>
           {capture && (
             <figure>
               {/* This image is generated locally by lightweight-charts, not fetched remotely. */}
               <img src={capture} alt={`${series.instrument} ${series.timeframe} captured chart`} />
-              <figcaption>Snapshot {captureIdentity.id} · {captureIdentity.provider} · Closed through {captureIdentity.asOf}</figcaption>
+              <figcaption>
+                Snapshot {captureIdentity.id} · {captureIdentity.provider} · Closed through{' '}
+                {captureIdentity.asOf}
+              </figcaption>
             </figure>
           )}
         </div>

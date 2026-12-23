@@ -27,6 +27,40 @@ export class Scanner {
     private calendar: Pick<CalendarService, 'getCalendar'>,
     private minutes: number,
   ) {}
+  async inbox(ownerId: string, devices: { id: string; name: string; state: string }[]) {
+    const names = new Map(devices.filter((d) => d.state !== 'revoked').map((d) => [d.id, d.name]));
+    const [rows, feed] = await Promise.all([
+      names.size
+        ? this.db
+            .collection<Alert>('mt5_setup_alerts')
+            .find({ ownerId, version, deviceId: { $in: [...names.keys()] } })
+            .sort({ 'setup.time': -1 })
+            .limit(25)
+            .toArray()
+        : [],
+      this.calendar.getCalendar({ limit: 500 }).catch(() => null),
+    ]);
+    const now = Date.now() / 1000;
+    const gate = newsGate(feed, now, this.minutes)(now);
+    return {
+      alerts: rows.map(({ _id, deviceId, setup }) => ({
+        id: _id,
+        deviceId,
+        name: names.get(deviceId),
+        kind: setup.kind,
+        time: setup.time,
+        rim: setup.rim,
+      })),
+      minutes: this.minutes,
+      incomplete: gate === 'calendar unavailable',
+      events:
+        feed?.events
+          .filter((e) => e.currency === 'USD' && e.impact === 'high')
+          .map((e) => ({ id: e.id, title: e.title, time: Date.parse(e.scheduledAt) / 1000 }))
+          .filter((e) => Number.isFinite(e.time))
+          .sort((a, b) => a.time - b.time) ?? [],
+    };
+  }
   async recent(ownerId: string, deviceId: string) {
     const device = await this.devices.read(ownerId, deviceId);
     if (device.state !== 'connected') throw unavailable();

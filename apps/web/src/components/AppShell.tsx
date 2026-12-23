@@ -1,5 +1,6 @@
 'use client';
 
+import { Notifications } from './Notifications';
 import {
   Activity,
   BookOpen,
@@ -188,6 +189,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
           <h1>{current?.label === 'Home' ? 'Overview' : (current?.label ?? 'Workspace')}</h1>
           <Clock />
+          {auth?.mode === 'session' && auth.authenticated && auth.user && (
+            <Notifications owner={auth.user.id} key={auth.user.id} path={path} />
+          )}
           <Link href="/settings" className="desk-status">
             <i data-state={error ? 'error' : (health?.status ?? 'pending')} />
             {error
