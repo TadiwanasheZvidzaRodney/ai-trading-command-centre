@@ -42,8 +42,7 @@ export default function LoginPage() {
               <div role="alert">
                 <h2 className="page-title">Authentication unavailable</h2>
                 <p className="error-text">
-                  Unable to check the authentication service. Check that the API is running and
-                  that you opened the configured web address.
+                  Unable to reach the authentication service.
                 </p>
                 <button className="btn btn-primary" type="button" onClick={() => void auth.mutate()}>
                   Retry
@@ -96,7 +95,7 @@ export default function LoginPage() {
             </span>
             <div>
               <h2 className="page-title">Sign in</h2>
-              <p className="page-subtitle">Personal trading workspace</p>
+              <p className="page-subtitle">AI Trading Command Centre</p>
             </div>
           </div>
 
@@ -135,9 +134,7 @@ export default function LoginPage() {
             </button>
           </form>
 
-          <p className="hint">
-            Sessions use HttpOnly cookies. Failed attempts are rate-limited and audited.
-          </p>
+
         </div>
       </div>
     </div>

@@ -14,21 +14,18 @@ import {
 import {
   AlertTriangle,
   Clock,
-  Database,
   Gauge,
   LineChart,
-  ShieldCheck,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { PriceChart } from '@/components/PriceChart';
-import { ProviderTable } from '@/components/ProviderTable';
 import {
   useCandles,
   useInstruments,
   useMarketQuotes,
-  useProviders,
   type MarketQuote,
   type MarketQuoteError,
 } from '@/lib/hooks';
@@ -115,6 +112,7 @@ function Watchlist({
             key={instrument.symbol}
             type="button"
             className={`watch-row ${instrument.symbol === selected ? 'active' : ''}`}
+            aria-pressed={instrument.symbol === selected}
             onClick={() => onSelect(instrument.symbol)}
           >
             <div className="watch-head">
@@ -122,7 +120,7 @@ function Watchlist({
               <span className="watch-name">{instrument.displayName}</span>
             </div>
             {error ? (
-              <div className="watch-error">Unavailable · no fallback used</div>
+              <div className="watch-error">Unavailable</div>
             ) : quote ? (
               <>
                 <div className="watch-price mono">
@@ -221,10 +219,7 @@ function Snapshot({ summary, precision }: { summary: MarketSummary; precision: n
           {summary.candleCount} / {summary.gapCount} ({summary.expectedGapCount} expected)
         </span>
       </div>
-      <p className="hint snapshot-note">
-        Derived deterministically from the provider candles shown. This is a factual
-        snapshot, not a recommendation.
-      </p>
+
     </div>
   );
 }
@@ -338,15 +333,17 @@ function CandleTable({ series, precision }: { series: CandleSeries; precision: n
 }
 
 export default function MarketsPage() {
-  return <ResearchSource><ReferencePage /></ResearchSource>;
+  return <ResearchSource><Suspense fallback={<p>Loading chart…</p>}><ReferencePage /></Suspense></ResearchSource>;
 }
 
 function ReferencePage() {
   const instruments = useInstruments();
   const quotes = useMarketQuotes();
-  const providers = useProviders();
-  const [selected, setSelected] = useState<InstrumentSymbol>('XAU/USD');
-  const [timeframe, setTimeframe] = useState<Timeframe>('1h');
+  const query = useSearchParams();
+  const symbol = query.get('symbol');
+  const frame = TIMEFRAMES.find(f => f === query.get('frame'));
+  const [selected, setSelected] = useState<InstrumentSymbol>(symbol === 'EUR/USD' || symbol === 'GBP/USD' ? symbol : 'XAU/USD');
+  const [timeframe, setTimeframe] = useState<Timeframe>(frame ?? '1h');
   const candles = useCandles(selected, timeframe);
 
   const instrumentList = instruments.data?.instruments ?? [];
@@ -369,46 +366,17 @@ function ReferencePage() {
     [series],
   );
   const selectedQuote = quoteMap.get(selected);
-  const marketProviders =
-    providers.data?.providers.filter((provider) => provider.category === 'market-data') ?? [];
   const error = quotes.error ?? instruments.error;
 
   return (
     <>
-      <section className="hero">
-        <div>
-          <span className="pill accent">Trading workspace</span>
-          <h2>Watchlist, chart and provenance in one view.</h2>
-          <p>
-            Free-tier reference data for XAU/USD, EUR/USD and GBP/USD. Every price and candle
-            shows its provider, observation time, freshness and quality. Gold history uses
-            COMEX gold futures (GC=F) as a clearly labelled proxy.
-          </p>
-        </div>
-        <div className="hero-badges">
-          <span className="badge ok">
-            <ShieldCheck size={12} /> No fabricated data
-          </span>
-          <span className="badge warn">Reference quality</span>
-          <span className="badge">Live execution disabled</span>
-        </div>
-      </section>
-
-      <div className="banner info">
-        <Database size={16} />
-        <span>
-          Quotes come from the public Swissquote website feed; candles come from the public
-          Yahoo Finance chart endpoint. Neither is trading-grade. Treat stale or missing
-          values as a reason to stand aside.
-        </span>
-      </div>
+      <p className="muted small">Reference prices · Swissquote quotes and Yahoo Finance charts. Gold candles use the GC=F futures proxy.</p>
 
       {error && (
         <div className="banner error">
           <AlertTriangle size={16} />
           <span>
-            Market data unavailable: {error.message}. No fallback or fabricated price was
-            generated.
+            Market data unavailable · {error.message}
           </span>
         </div>
       )}
@@ -418,7 +386,7 @@ function ReferencePage() {
           <div className="card-header">
             <div>
               <h3 className="card-title">Watchlist</h3>
-              <span className="hint">Live quotes · freshness</span>
+              <span className="hint">Reference quotes</span>
             </div>
             <span className="badge">{instrumentList.length || '—'}</span>
           </div>
@@ -479,7 +447,7 @@ function ReferencePage() {
               {candles.error && (
                 <div className="banner error">
                   <AlertTriangle size={16} />
-                  <span>{candles.error.message}. No synthetic candles were generated.</span>
+                  <span>{candles.error.message}</span>
                 </div>
               )}
               {series && (
@@ -530,8 +498,7 @@ function ReferencePage() {
             <section className="card">
               <div className="card-header">
                 <div>
-                  <h3 className="card-title">Candle provenance</h3>
-                  <span className="hint">Where this series came from</span>
+                  <h3 className="card-title">Candle source</h3>
                 </div>
                 {series?.proxy && <span className="badge proxy">Proxy series</span>}
               </div>
@@ -553,13 +520,13 @@ function ReferencePage() {
             </section>
           </div>
 
-          <section className="card">
-            <div className="card-header">
-              <h3 className="card-title">Recent candles</h3>
+          <details className="card">
+            <summary className="card-header">
+              <span className="card-title">View recent candles</span>
               <span className="badge">
                 {series ? `${series.candles.length} candles` : 'No data'}
               </span>
-            </div>
+            </summary>
             {series ? (
               <CandleTable series={series} precision={precision} />
             ) : (
@@ -575,23 +542,9 @@ function ReferencePage() {
                 {QUALITY_LABEL[series.quality]} · Fetched {formatUtc(series.fetchedAt, true)}
               </div>
             )}
-          </section>
+          </details>
 
-          <section className="card">
-            <div className="card-header">
-              <h3 className="card-title">Market provider health</h3>
-              <span className="badge">Live status</span>
-            </div>
-            {providers.isLoading ? (
-              <div className="card-body">
-                <div className="loading">
-                  <span className="spinner" /> Loading provider health…
-                </div>
-              </div>
-            ) : (
-              <ProviderTable providers={marketProviders} />
-            )}
-          </section>
+
         </div>
       </div>
     </>

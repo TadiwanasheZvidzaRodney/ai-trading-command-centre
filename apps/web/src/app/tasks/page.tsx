@@ -202,24 +202,6 @@ export default function TasksPage() {
 
   return (
     <div className="page">
-      <section className="hero">
-        <div>
-          <span className="pill accent">Trade preparation</span>
-          <h2>Preparation tasks and reminders.</h2>
-          <p>
-            Track pre-trade checks, news reviews and end-of-day tasks. Tasks are stored in
-            MongoDB and tied to an optional instrument. Due times are entered locally and
-            stored as UTC.
-          </p>
-        </div>
-        <div className="hero-badges">
-          <span className="badge ok">
-            <ListChecks size={12} /> Persistent
-          </span>
-          <span className="badge">Single user</span>
-        </div>
-      </section>
-
       {error && (
         <div className="banner error">
           <AlertTriangle size={16} />
@@ -250,9 +232,7 @@ export default function TasksPage() {
         <div className="card-header">
           <div>
             <h3 className="card-title">New task</h3>
-            <span className="hint">No placeholder tasks are created automatically.</span>
           </div>
-          <span className="badge">MongoDB</span>
         </div>
         <div className="card-body">
           <form className="task-form" onSubmit={handleCreate}>
@@ -359,7 +339,7 @@ export default function TasksPage() {
             <div className="empty-state task-empty">
               <ListChecks size={26} />
               <h3>No tasks yet</h3>
-              <p>Add a preparation task above. Nothing is fabricated or pre-seeded.</p>
+              <p>Add a preparation task above.</p>
             </div>
           ) : (
             <>

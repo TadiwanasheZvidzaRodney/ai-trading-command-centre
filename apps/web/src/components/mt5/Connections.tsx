@@ -10,7 +10,7 @@ import { useDevices } from './useDevices';
 import styles from './connections.module.css';
 
 function receiptTime(value: string | null) {
-  if (!value) return '—';
+  if (!value || !Number.isFinite(Date.parse(value))) return '—';
   return (
     new Intl.DateTimeFormat('en-GB', {
       timeZone: 'Africa/Harare',
@@ -89,20 +89,6 @@ export function DeviceCard({
       )}
       {!compact && (
         <div className={styles.details}>
-          <div className={styles.row}>
-            <span>XAU/USD · …{d.id.slice(-6)}</span>
-            <span>Observer {d.eaVersion ?? '—'}</span>
-          </div>
-          <div className={styles.row}>
-            <span>Last receipt</span>
-            <time dateTime={d.receivedAtUtc ?? undefined}>{receiptTime(d.receivedAtUtc)}</time>
-          </div>
-          {d.receivedAtUtc && (
-            <div className={styles.row}>
-              <span>UTC</span>
-              <span>{d.receivedAtUtc}</span>
-            </div>
-          )}
           {d.state !== 'revoked' && (
             <details>
               <summary>Closed candle history</summary>
@@ -113,7 +99,7 @@ export function DeviceCard({
                   <div key={tf} className={styles.row}>
                     <b>{tf}</b>
                     <span>
-                      {checkpoint
+                      {checkpoint && Number.isFinite(checkpoint.through)
                         ? new Date(checkpoint.through * 1000)
                             .toISOString()
                             .slice(0, 16)
@@ -130,24 +116,41 @@ export function DeviceCard({
           {d.state !== 'revoked' && (
             <BrokerRisk key={d.broker?.accountCurrency} device={d} fresh={view.fresh} />
           )}
-          {d.state !== 'revoked' && (
-            <div className={styles.actions}>
-              <button
-                className="btn"
-                disabled={cached}
-                onClick={() => onAction({ kind: 'rotate', device: d })}
-              >
-                Rotate credential
-              </button>
-              <button
-                className="btn btn-ghost negative"
-                disabled={cached}
-                onClick={() => onAction({ kind: 'revoke', device: d })}
-              >
-                Revoke
-              </button>
+          <details>
+            <summary>Device details and access</summary>
+            <div className={styles.row}>
+              <span>XAU/USD · …{d.id.slice(-6)}</span>
+              <span>Observer {d.eaVersion ?? '—'}</span>
             </div>
-          )}
+            <div className={styles.row}>
+              <span>Last receipt</span>
+              <time dateTime={d.receivedAtUtc ?? undefined}>{receiptTime(d.receivedAtUtc)}</time>
+            </div>
+            {d.receivedAtUtc && (
+              <div className={styles.row}>
+                <span>UTC</span>
+                <span>{d.receivedAtUtc}</span>
+              </div>
+            )}
+            {d.state !== 'revoked' && (
+              <div className={styles.actions}>
+                <button
+                  className="btn"
+                  disabled={cached}
+                  onClick={() => onAction({ kind: 'rotate', device: d })}
+                >
+                  Rotate credential
+                </button>
+                <button
+                  className="btn btn-ghost negative"
+                  disabled={cached}
+                  onClick={() => onAction({ kind: 'revoke', device: d })}
+                >
+                  Revoke
+                </button>
+              </div>
+            )}
+          </details>
         </div>
       )}
     </article>
@@ -166,9 +169,7 @@ function Workspace({ compact }: { compact: boolean }) {
     );
   if (error === 'disabled')
     return compact ? null : (
-      <p className="card card-body">
-        MT5 ingestion is unavailable. Check MT5_OBSERVER_ENABLED and the API deployment.
-      </p>
+      <p className="card card-body">MT5 connections are disabled on this server.</p>
     );
   const active = devices?.filter((d) => d.state !== 'revoked') ?? [];
   const primary = active.find((d) => connection(d, elapsed, false).fresh) ?? active[0];
@@ -186,7 +187,7 @@ function Workspace({ compact }: { compact: boolean }) {
         <div className={styles.row}>
           <div>
             <h2 className="page-title">Demo terminals</h2>
-            <p className="page-subtitle">Read-only XAU/USD observations · Checks every 5 seconds</p>
+            <p className="page-subtitle">Read-only · XAU/USD</p>
           </div>
           <div className={styles.actions}>
             <button className="btn" aria-label="Refresh devices" onClick={refresh}>
@@ -242,7 +243,7 @@ function Workspace({ compact }: { compact: boolean }) {
           <summary>How to connect MT5</summary>
           <ol>
             <li>
-              Attach ATC Observer 0.4.0 to your demo gold chart with the matching login, server and
+              Attach ATC Observer to your demo gold chart with the matching login, server and
               symbol.
             </li>
             <li>

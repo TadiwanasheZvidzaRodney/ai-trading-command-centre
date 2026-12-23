@@ -16,7 +16,7 @@ export function BrokerRisk({ device, fresh }: { device: Device; fresh: boolean }
     slippageTicks: '0',
   });
   const { broker: b, quote: q } = device;
-  if (!b || !q) return <p>Broker specs unavailable. Use Observer 0.3.0 with a valid gold quote.</p>;
+  if (!b || !q) return <p>Broker specs unavailable. Check the Observer version and gold quote.</p>;
   const fields: [keyof DemoRiskInputs, string][] = [
     ['equity', 'Demo equity (' + b.accountCurrency + ')'],
     ['riskPct', 'Risk budget (%)'],

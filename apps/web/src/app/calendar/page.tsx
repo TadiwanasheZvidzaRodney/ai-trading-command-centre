@@ -4,7 +4,6 @@ import type { CalendarEvent, Impact, InstrumentSymbol } from '@atc/shared';
 import {
   AlertTriangle,
   CalendarDays,
-  Clock,
   Filter,
   RefreshCw,
   ShieldAlert,
@@ -147,30 +146,10 @@ export default function CalendarPage() {
 
   return (
     <div className="page">
-      <section className="hero">
-        <div>
-          <span className="pill accent">News and macro intelligence</span>
-          <h2>Economic calendar, normalised to UTC.</h2>
-          <p>
-            The current week of USD, EUR and GBP events from a community mirror of Forex
-            Factory. Times are converted to UTC, high-impact events are highlighted, and the
-            provider limitations are stated below.
-          </p>
-        </div>
-        <div className="hero-badges">
-          <span className="badge ok">
-            <Clock size={12} /> UTC buckets
-          </span>
-          <span className="badge info">Sunday-start week</span>
-        </div>
-      </section>
-
       <div className="banner info">
         <ShieldAlert size={16} />
         <span>
-          Unofficial community mirror: current week only, no actual values, and no
-          historical weeks. Verify high-impact events against the primary statistical agency
-          before trading around them.
+          Current week · UTC. Verify high-impact releases with the original source.
         </span>
       </div>
 
@@ -325,12 +304,14 @@ export default function CalendarPage() {
           )}
           {feed && events.length === 0 && !unavailable && (
             <p className="hint" style={{ marginTop: 12 }}>
-              No events match the current filters. Nothing was fabricated.
+              No events match the current filters.
             </p>
           )}
         </div>
       </section>
 
+      <details className="card card-body">
+        <summary>Sources and coverage</summary>
       <div className="grid grid-2">
         <section className="card">
           <div className="card-header">
@@ -406,8 +387,7 @@ export default function CalendarPage() {
               directional signal; it is a warning that volatility may increase.
             </p>
             <p>
-              Events without a title, supported currency or parseable date are skipped rather
-              than guessed. No placeholder events are inserted.
+              Entries with missing titles, unsupported currencies or invalid times are skipped.
             </p>
             <p className="hint">
               {feed
@@ -417,6 +397,7 @@ export default function CalendarPage() {
           </div>
         </section>
       </div>
+      </details>
     </div>
   );
 }

@@ -83,22 +83,6 @@ export default function PaperPage() {
 
   return (
     <div className="page">
-      <section className="hero">
-        <div>
-          <span className="pill accent">Paper Trading</span>
-          <h2>Manage paper trading positions and real-time P&L.</h2>
-          <p>
-            View your account summary, open positions, and pending orders. Monitor unrealized P&L in real-time
-            with live position quotes. Create new orders directly or from the Trade Planner.
-          </p>
-        </div>
-        <div className="hero-badges">
-          <span className="badge">Position management</span>
-          <span className="badge">Real-time P&L</span>
-          <span className="badge">Order execution</span>
-        </div>
-      </section>
-
       {(account.error || orders.error || positions.error) && (
         <div className="banner error">
           <AlertTriangle size={16} />
@@ -110,7 +94,7 @@ export default function PaperPage() {
 
       <PaperMonitoringStatus enabled={system.error ? undefined : system.data?.schedulerEnabled} />
 
-      <div style={{ display: 'flex', gap: '12px', marginBottom: '14px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+      <div className="paper-controls">
         <button type="button" className="btn btn-secondary" onClick={() => void handleRefresh()} disabled={isLoading}>
           <RefreshCw size={14} />
           Refresh
@@ -133,7 +117,7 @@ export default function PaperPage() {
           Evaluate stops &amp; targets
         </button>
         <PaperKillSwitchStatus enabled={killSwitchEnabled} />
-        <span style={{ fontSize: '12px', color: 'var(--text-dim)' }}>Auto-refreshes every 10 seconds</span>
+
       </div>
 
       {controlError && (
@@ -150,13 +134,7 @@ export default function PaperPage() {
       )}
 
       {/* Account Summary */}
-      <PaperAccountHeader account={account.data ?? null} isLoading={account.isLoading} />
-
-      {/* Equity Chart */}
-      <EquityCurveChart account={account.data ?? null} isLoading={account.isLoading} />
-
-      {/* Create Order */}
-      <OrderEntryForm accountBalance={accountBalance} onOrderCreated={handleRefresh} />
+      {!account.error && <PaperAccountHeader account={account.data ?? null} isLoading={account.isLoading} />}
 
       {/* Open Positions */}
       <OpenPositionsList
@@ -173,6 +151,12 @@ export default function PaperPage() {
         onRefresh={handleRefresh}
         error={orders.error}
       />
+      {account.data && (
+        <>
+          <OrderEntryForm accountBalance={accountBalance} onOrderCreated={handleRefresh} />
+          <EquityCurveChart account={account.data} isLoading={account.isLoading} />
+        </>
+      )}
     </div>
   );
 }

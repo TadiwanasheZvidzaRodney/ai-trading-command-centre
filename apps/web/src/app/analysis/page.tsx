@@ -50,28 +50,11 @@ function ReferencePage() {
 
   return (
     <>
-      <section className="hero">
-        <div>
-          <span className="pill accent">Technical Analysis</span>
-          <h2>Multi-timeframe technical analysis with indicators and patterns.</h2>
-          <p>
-            Closed-candle overlays with SMA 20/50, EMA 9, RSI, MACD, ATR, Bollinger Bands and
-            Stochastic indicators. View market structure, support/resistance levels, and detected
-            candlestick patterns.
-          </p>
-        </div>
-        <div className="hero-badges">
-          <span className="badge">Closed-bar indicators</span>
-          <span className="badge">Pattern detection</span>
-          <span className="badge">60s auto-refresh</span>
-        </div>
-      </section>
-
       <div className="workspace">
         {/* Sidebar */}
-        <aside className="card sidebar-card">
+        <aside className="card sidebar-card study-controls">
           <div className="card-header">
-            <h3 className="card-title">Analysis Setup</h3>
+            <h3 className="card-title">Chart controls</h3>
           </div>
           <div className="card-body">
             <div className="stack gap-4">
@@ -107,7 +90,7 @@ function ReferencePage() {
               </div>
 
               <div>
-                <label className="label">Lookback Candles</label>
+                <label className="label">Lookback</label>
                 <div className="segmented" role="group" aria-label="Lookback">
                   {LOOKBACK_OPTIONS.map((lb) => (
                     <button
@@ -132,9 +115,7 @@ function ReferencePage() {
                 Refresh
               </button>
 
-              <div className="divider" />
-
-              {technical && <TechnicalIndicatorsLegend data={technical} />}
+              {technical && <details><summary>Indicator values</summary><TechnicalIndicatorsLegend data={technical} /></details>}
             </div>
           </div>
         </aside>
@@ -153,7 +134,7 @@ function ReferencePage() {
               <div>
                 <strong>{snapshot.series.provider.displayName} · {snapshot.series.quality}</strong>
                 <div>Closed through {new Date(snapshot.asOf).toLocaleString()} · {snapshot.series.candles.length} candles</div>
-                <div>Snapshot {snapshot.inputHash.slice(0, 12)} · {snapshot.excludedCandles} forming/incomplete bars excluded</div>
+                <details><summary>Snapshot details</summary>{snapshot.inputHash.slice(0, 12)} · {snapshot.excludedCandles} incomplete bars excluded</details>
                 {!snapshot.decisionReady && <div>Reference display only; not decision-ready.</div>}
                 {snapshot.limitations.map((note) => <div key={note}>{note}</div>)}
               </div>

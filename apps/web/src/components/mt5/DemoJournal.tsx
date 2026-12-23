@@ -248,13 +248,6 @@ export function DemoJournal() {
   const { data } = useAuthStatus();
   return (
     <div className="page">
-      <section className="hero">
-        <div>
-          <span className="pill accent">MT5 demo</span>
-          <h2>Broker journal</h2>
-          <p>Read-only account snapshots and deal history. Paper results stay separate.</p>
-        </div>
-      </section>
       {data?.mode === 'session' && data.authenticated && data.user ? (
         <Devices key={data.user.id} />
       ) : (

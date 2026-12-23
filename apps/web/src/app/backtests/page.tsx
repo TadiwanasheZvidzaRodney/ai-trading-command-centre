@@ -589,23 +589,6 @@ export default function BacktestsPage() {
 
   return (
     <div className="page">
-      <section className="hero">
-        <div>
-          <span className="pill accent">Backtesting</span>
-          <h2>Test a strategy before trusting it.</h2>
-          <p>
-            Event-driven evaluation with next-bar entries, spread, commission and slippage costs,
-            and a development/validation/out-of-sample split. No strategy is called profitable
-            without out-of-sample evidence.
-          </p>
-        </div>
-        <div className="hero-badges">
-          <span className="badge">No look-ahead</span>
-          <span className="badge">Versions recorded</span>
-          <span className="badge">Cost-aware</span>
-        </div>
-      </section>
-
       <div className="grid grid-2">
         <div className="card">
           <div className="card-header">

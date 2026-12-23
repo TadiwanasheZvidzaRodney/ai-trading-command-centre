@@ -21,22 +21,6 @@ export default function CopilotPage() {
 
   return (
     <div className="page">
-      <section className="hero">
-        <div>
-          <span className="pill accent">AI Copilot</span>
-          <h2>AI-powered technical analysis and trade idea generation.</h2>
-          <p>
-            Synthesize technical indicators, market structure, patterns, and macro events into
-            actionable insights. Always includes limitations and assumptions.
-          </p>
-        </div>
-        <div className="hero-badges">
-          <span className="badge">AI-assisted</span>
-          <span className="badge">Research only</span>
-          <span className="badge">No execution</span>
-        </div>
-      </section>
-
       <div className="workspace">
         {/* Sidebar */}
         <aside className="workspace-sidebar">
@@ -199,14 +183,11 @@ export default function CopilotPage() {
             </>
           )}
 
-          {!analysis.data && !analysis.isGenerating && !analysis.error && (
-            <div className="empty-state card">
-              <div className="empty-icon">⚡</div>
-              <h3 className="card-title">Ready to analyze</h3>
-              <p>Select an instrument and timeframe, then click "Generate Analysis" to start.</p>
-            </div>
-          )}
 
+
+          {!analysis.data && !analysis.isGenerating && !analysis.error && (
+            <p className="muted" role="status">Ready to analyze {instrument} · {timeframe}</p>
+          )}
           <SavedReportHistory key={`${instrument}:${timeframe}`} instrument={instrument} timeframe={timeframe} />
           <ScenarioEvaluation instrument={instrument} timeframe={timeframe} />
         </div>

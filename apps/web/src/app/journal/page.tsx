@@ -41,22 +41,6 @@ function PaperJournal() {
 
   return (
     <div className="page">
-      <section className="hero">
-        <div>
-          <span className="pill accent">Trade Journal</span>
-          <h2>Review closed trades and performance analytics.</h2>
-          <p>
-            Analyze your trading performance with detailed metrics, win rate, profit factor, drawdown analysis,
-            and trade-by-trade review. Add notes to each trade to track lessons learned.
-          </p>
-        </div>
-        <div className="hero-badges">
-          <span className="badge">Performance metrics</span>
-          <span className="badge">Trade analysis</span>
-          <span className="badge">Review notes</span>
-        </div>
-      </section>
-
       {(analytics.error || trades.error) && (
         <div className="banner error">
           <AlertTriangle size={16} />
@@ -64,7 +48,8 @@ function PaperJournal() {
         </div>
       )}
 
-      <div style={{ display: 'flex', gap: '12px', marginBottom: '14px', alignItems: 'flex-end' }}>
+      <div className="desk-line">
+        <h2 className="card-title">Paper performance</h2>
         <button
           type="button"
           className="btn btn-secondary"
@@ -74,17 +59,17 @@ function PaperJournal() {
           <RefreshCw size={14} />
           Refresh
         </button>
-        <span style={{ fontSize: '12px', color: 'var(--text-dim)' }}>Auto-refreshes every 30 seconds</span>
+
       </div>
 
       {/* Performance Metrics */}
-      <AnalyticsMetrics analytics={analytics.data ?? null} isLoading={analytics.isLoading} />
+      {!analytics.error && <AnalyticsMetrics analytics={analytics.data ?? null} isLoading={analytics.isLoading} />}
 
       {/* Performance Charts */}
-      <PerformanceCharts analytics={analytics.data ?? null} isLoading={analytics.isLoading} />
+      {!analytics.error && <PerformanceCharts analytics={analytics.data ?? null} isLoading={analytics.isLoading} />}
 
       {/* Trades Table with Filters */}
-      <div style={{ marginTop: '20px' }}>
+      <div>
         <div className="card" style={{ marginBottom: '14px' }}>
           <div className="card-header">
             <h3 className="card-title">Filters</h3>
