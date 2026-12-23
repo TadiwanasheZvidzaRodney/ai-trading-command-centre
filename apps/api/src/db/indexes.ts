@@ -53,6 +53,7 @@ export async function ensureIndexes(db: Db): Promise<void> {
   await Promise.all([
     ensureIndex(db, 'mt5_candles', { ownerId: 1, deviceId: 1, timeframe: 1, openUtc: 1 }, { unique: true, name: 'mt5_candle_open' }),
     ensureIndex(db, 'mt5_candle_revisions', { ownerId: 1, deviceId: 1, timeframe: 1, openUtc: 1, revision: 1 }, { unique: true, name: 'mt5_revision' }),
+    ensureIndex(db, 'mt5_setup_alerts', { ownerId: 1, deviceId: 1, version: 1, 'setup.time': -1 }, { name: 'mt5_recent_setups' }),
     ensureIndex(db, 'mt5_deals', { account: 1, brokerTimeMs: -1, ticket: -1 }, { name: 'mt5_statement' }),
     ensureIndex(db, 'mt5_devices', { ownerId: 1, _id: 1 }, { name: 'mt5_owner_devices' }),
     ensureIndex(db, 'users', { username: 1 }, { unique: true }),

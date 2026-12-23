@@ -1,3 +1,5 @@
+import type { CalendarService } from '@atc/economic-calendar';
+import { Scanner } from './scanner.js';
 import { journalBatch, readJournal, saveJournal } from './journal.js';
 import { research } from './research.js';
 import { readHistory, saveHistory } from './history.js';
@@ -20,8 +22,14 @@ const owner = (r: FastifyRequest) => {
 };
 const id = (r: FastifyRequest) => z.object({ id: z.uuid() }).parse(r.params).id;
 
-export function registerMt5Routes(app: FastifyInstance, db: Db) {
+export function registerMt5Routes(
+  app: FastifyInstance,
+  db: Db,
+  calendar: CalendarService,
+  minutes: number,
+) {
   const service = new ObserverService(db);
+  const scanner = new Scanner(db, service, calendar, minutes);
   const identities = new WeakMap<
     FastifyRequest,
     Awaited<ReturnType<ObserverService['authenticate']>>
@@ -63,6 +71,14 @@ export function registerMt5Routes(app: FastifyInstance, db: Db) {
           return result;
         });
       }
+      scope.get('/devices/:id/atc-001/alerts', async (r) => scanner.recent(owner(r), id(r)));
+      scope.post('/devices/:id/atc-001', async (r) => {
+        const user = owner(r);
+        const { extraCost } = z
+          .strictObject({ extraCost: z.number().min(0).max(100) })
+          .parse(r.body);
+        return scanner.run(user, id(r), false, extraCost);
+      });
       scope.get('/devices/:id/research', async (r) => {
         const user = owner(r);
         const query = z
@@ -108,7 +124,19 @@ export function registerMt5Routes(app: FastifyInstance, db: Db) {
       const ingest = { config, bodyLimit: 16384 };
       scope.post('/candles', ingest, async (r, reply) => {
         const batch = mt5HistoryBatch.parse(r.body);
-        const ack = await saveHistory(db, device(r), batch);
+        const source = device(r);
+        const ack = await saveHistory(db, source, batch);
+        // Calendar I/O must never delay the terminal's history receipt.
+        if (
+          batch.timeframe === 'M5' &&
+          batch.bars.length &&
+          ack.through > (source.history?.M5?.through ?? 0) &&
+          Date.now() / 1000 - ack.through < 600
+        ) {
+          void scanner.run(source.ownerId, source._id, true).catch(() => {
+            app.log.warn({ deviceId: source._id }, 'MT5 setup scan unavailable');
+          });
+        }
         if (r.headers['x-atc-receipt'] === 'v1') {
           return reply
             .type('text/plain')

@@ -4,7 +4,7 @@ import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
-import type { Env } from '@atc/config';
+import { riskConfigFromEnv, type Env } from '@atc/config';
 import { CalendarService } from '@atc/economic-calendar';
 import { MarketDataError, MarketDataService } from '@atc/market-data';
 import { NewsService } from '@atc/news';
@@ -246,7 +246,7 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
     if (!db.db || env.AUTH_MODE !== 'session') {
       throw new Error('MT5 Observer requires MongoDB and session authentication');
     }
-    registerMt5Routes(app, db.db);
+    registerMt5Routes(app, db.db, calendar, riskConfigFromEnv(env).eventBlackoutMinutes);
   }
   await registerMarketRoutes(app, { marketData });
   await registerTechnicalRoutes(app, { marketData, snapshots: analysisSnapshots });
