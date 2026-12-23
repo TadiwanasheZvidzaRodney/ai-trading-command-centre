@@ -1,3 +1,4 @@
+import { journalBatch, readJournal, saveJournal } from './journal.js';
 import { readHistory, saveHistory } from './history.js';
 import { mt5SnapshotSchema, mt5Frame, mt5HistoryBatch } from '@atc/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -73,6 +74,25 @@ export function registerMt5Routes(app: FastifyInstance, db: Db) {
           .parse(r.query);
         await service.read(user, deviceId);
         return readHistory(db, user, deviceId, query.timeframe, query.after, query.limit);
+      });
+      scope.get('/devices/:id/journal', async (r) => {
+        const user = owner(r);
+        const deviceId = id(r);
+        const { page } = z
+          .strictObject({ page: z.coerce.number().int().min(0).max(1000000).default(0) })
+          .parse(r.query);
+        await service.read(user, deviceId);
+        return readJournal(db, user, deviceId, page);
+      });
+      scope.post('/journal', { config, bodyLimit: 65536 }, async (r, reply) => {
+        const batch = journalBatch.parse(r.body);
+        await saveJournal(db, device(r), batch);
+        if (r.headers['x-atc-receipt'] === 'v1') {
+          return reply
+            .type('text/plain')
+            .send(`ATC1 JOURNAL ${batch.streamId} ${batch.generation} ${batch.sequence}`);
+        }
+        return { sequence: batch.sequence };
       });
       const ingest = { config, bodyLimit: 16384 };
       scope.post('/candles', ingest, async (r, reply) => {
