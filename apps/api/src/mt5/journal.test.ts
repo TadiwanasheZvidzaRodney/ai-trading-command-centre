@@ -1,3 +1,5 @@
+import { ledger } from './reconcile.js';
+import { saveReview, reviews } from './reviews.js';
 import { readChallenge, saveChallenge } from './challenge.js';
 import { randomUUID } from 'node:crypto';
 import { MongoClient } from 'mongodb';
@@ -205,6 +207,25 @@ it.skipIf(!uri)(
         'mt5_deals',
         'mt5_devices',
       ]);
+      const replay = await ledger(db, d.ownerId, paired._id);
+      expect(replay.trades).toHaveLength(1);
+      expect(replay.trades[0]?.net).toBe('11.75000000');
+      await expect(ledger(db, 'bob', paired._id)).rejects.toThrow();
+      await expect(ledger(db, d.ownerId, d._id)).rejects.toThrow();
+      await expect(ledger(db, d.ownerId, hedge._id)).rejects.toThrow();
+      const note = {
+        id: replay.trades[0]!.id,
+        revision: 0,
+        initialRisk: 5,
+        strategy: 'Gold',
+        risk: true,
+        setup: true,
+        discipline: true,
+        note: 'Test',
+      };
+      await saveReview(db, d.ownerId, paired._id, note);
+      await expect(saveReview(db, d.ownerId, paired._id, note)).rejects.toThrow('Review changed');
+      expect(await reviews(db).countDocuments({ ownerId: d.ownerId })).toBe(1);
       const first = { revision: 0, trades: [] };
       const saved = await saveChallenge(db, d.ownerId, first);
       expect(await readChallenge(db, d.ownerId)).toEqual(saved);

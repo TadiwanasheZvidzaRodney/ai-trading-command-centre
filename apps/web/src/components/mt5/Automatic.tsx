@@ -40,7 +40,11 @@ export function batches<T>(rows: T[]) {
 }
 export function Automatic({ owner, children }: { owner: string; children: ReactNode }) {
   const { devices, error } = useDevices();
-  const [selected, select] = useState('');
+  const [selected, select] = useState(() =>
+    typeof window === 'undefined'
+      ? ''
+      : (new URLSearchParams(window.location.hash.split('?')[1]).get('device') ?? ''),
+  );
   const active = devices?.filter((d) => d.state !== 'revoked') ?? [];
   const id = selected || active[0]?.id;
   return (
@@ -50,6 +54,9 @@ export function Automatic({ owner, children }: { owner: string; children: ReactN
         <label>
           Source{' '}
           <select className="select" value={id ?? ''} onChange={(e) => select(e.target.value)}>
+            {selected && selected !== 'manual' && !active.some((d) => d.id === selected) && (
+              <option value={selected}>Terminal unavailable</option>
+            )}
             {!active.length && <option value="">No demo terminal</option>}
             {active.map((d) => (
               <option key={d.id} value={d.id}>
@@ -67,7 +74,11 @@ export function Automatic({ owner, children }: { owner: string; children: ReactN
       ) : id && active.some((d) => d.id === id) ? (
         <Rounds owner={owner} key={id} id={id} />
       ) : (
-        <p>Pair a demo terminal or select Manual log.</p>
+        <p>
+          {selected
+            ? 'Selected terminal unavailable. Choose another source.'
+            : 'Pair a demo terminal or select Manual log.'}
+        </p>
       )}
     </section>
   );

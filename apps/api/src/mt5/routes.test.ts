@@ -178,6 +178,27 @@ describe('MT5 session and device boundary', () => {
     expect((await post(route, owner, { revision: 1, trades: [] })).statusCode).toBe(200);
     expect((await post(route, owner, { revision: 1, trades: [t] })).statusCode).toBe(409);
   });
+  it('denies device credentials access to owner automation and alerts', async () => {
+    const { device, path } = await paired();
+    for (const route of ['/inbox', '/health', '/push', path + '/reviews', path + '/trades']) {
+      expect((await app.inject({ url: prefix + route, headers: device })).statusCode).toBe(401);
+    }
+    for (const route of [
+      '/inbox/read',
+      '/push',
+      '/push/options',
+      '/push/remove',
+      '/push/test',
+      path + '/reviews',
+    ]) {
+      expect((await post(route, device)).statusCode).toBe(401);
+      expect((await post(route, { cookie: owner.cookie })).statusCode).toBe(403);
+    }
+    expect(
+      (await post('/push/options', owner, { from: '25:00', to: '00:00', categories: [] }))
+        .statusCode,
+    ).toBe(400);
+  });
   it('restricts setup alerts and replay to the owner session', async () => {
     const { device, path } = await paired();
     const route = path + '/atc-001';

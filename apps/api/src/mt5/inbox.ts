@@ -81,7 +81,7 @@ export function registerInbox(
         at,
       );
     }
-    for (const e of feed.events) {
+    for (const e of feed.incomplete ? [] : feed.events) {
       const at = e.time * 1000,
         window = feed.minutes * 60000;
       if (at + window < now || at > now + Math.max(window, 3600000)) continue;
@@ -95,14 +95,28 @@ export function registerInbox(
         active ? at + window : at - window,
       );
     }
-    const date = Math.floor(now / day);
+    const date = Math.floor((now + 7200000) / day);
     for (const name of openings(now))
-      add('session', name + date, name + ' opens soon', 'Within 10 minutes', '/', now + 600000);
+      add(
+        'session',
+        name + date,
+        name + ' opens soon',
+        'Within 10 minutes',
+        '/',
+        (Math.floor(now / 3600000) + 1) * 3600000,
+      );
     let partial = false;
     const weekly = [];
     for (const d of devices) {
       if (['offline', 'disconnected'].includes(d.state))
-        add('connection', d.id + '/' + date, 'MT5 disconnected', d.name, '/mt5', now + 90000);
+        add(
+          'connection',
+          d.id + '/' + (d.state === 'offline' ? d.receivedAtUtc : date),
+          'MT5 disconnected',
+          d.name,
+          '/mt5',
+          now + 90000,
+        );
       try {
         const { trades, currency } = await ledger(db, ownerId, d.id);
         const current = trades.slice(-30);
@@ -117,7 +131,7 @@ export function registerInbox(
             latest.id,
             'Demo review pending',
             d.name + ' · ' + pending.length + ' of last ' + current.length + ' to review',
-            '/journal#challenge',
+            '/journal#challenge?device=' + encodeURIComponent(d.id),
             now + 90000,
           );
         if (new Date(now + 7200000).getUTCDay() === 0) {
@@ -174,7 +188,7 @@ export function registerInbox(
     await store.updateMany(
       {
         ownerId,
-        category: { $in: ['risk', 'connection', 'review'] },
+        category: { $in: ['risk', 'connection', 'review', 'news', 'session', 'setup'] },
         expires: { $gt: now },
         _id: { $nin: rows.map((r) => r._id) },
       },
