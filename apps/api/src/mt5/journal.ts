@@ -72,7 +72,7 @@ type Journal = {
   received: string;
   snapshot: Batch['snapshot'];
 };
-type Observer = Device & { journal?: Journal };
+export type Observer = Device & { journal?: Journal };
 type Row = Batch['deals'][number] & { _id: string; account: string };
 const conflict = () =>
   new AppError(409, 'MT5_JOURNAL_CONFLICT', 'Check account binding and restart Observer');
