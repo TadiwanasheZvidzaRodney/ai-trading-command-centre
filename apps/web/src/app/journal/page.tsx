@@ -4,7 +4,7 @@ import { Challenge } from '@/components/mt5/Challenge';
 import { DemoJournal } from '@/components/mt5/DemoJournal';
 import type { InstrumentSymbol } from '@atc/shared';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AnalyticsMetrics } from '@/components/AnalyticsMetrics';
 import { JournalTradesTable } from '@/components/JournalTradesTable';
 import { PerformanceCharts } from '@/components/PerformanceCharts';
@@ -14,6 +14,14 @@ const INSTRUMENTS: (InstrumentSymbol | 'ALL')[] = ['ALL', 'XAU/USD', 'EUR/USD', 
 
 export default function JournalPage() {
   const [view, setView] = useState('Paper');
+  useEffect(() => {
+    const show = () => {
+      if (location.hash.startsWith('#challenge')) setView('Challenge');
+    };
+    show();
+    window.addEventListener('hashchange', show);
+    return () => window.removeEventListener('hashchange', show);
+  }, []);
   return (
     <>
       <div className="segmented" role="group" aria-label="Journal source">

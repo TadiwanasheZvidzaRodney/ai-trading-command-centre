@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import { Automatic } from './Automatic';
 import useSWR from 'swr';
 import { api, ApiError } from '../../lib/api';
 import { useAuthStatus } from '../../lib/hooks';
@@ -33,7 +34,9 @@ export function Challenge() {
   const user = auth.data?.mode === 'session' && auth.data.authenticated && auth.data.user;
   if (auth.isLoading) return <p>Checking session…</p>;
   return user && !auth.error ? (
-    <Review key={user.id} owner={user.id} />
+    <Automatic owner={user.id} key={user.id}>
+      <Review owner={user.id} />
+    </Automatic>
   ) : (
     <p>Sign in to record demo trades.</p>
   );
