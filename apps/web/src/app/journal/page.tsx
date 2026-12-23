@@ -1,5 +1,6 @@
 'use client';
 
+import { DemoJournal } from '@/components/mt5/DemoJournal';
 import type { InstrumentSymbol } from '@atc/shared';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { useCallback, useState } from 'react';
@@ -11,6 +12,19 @@ import { usePaperAnalytics, usePaperTrades } from '@/lib/hooks';
 const INSTRUMENTS: (InstrumentSymbol | 'ALL')[] = ['ALL', 'XAU/USD', 'EUR/USD', 'GBP/USD'];
 
 export default function JournalPage() {
+  const [demo, setDemo] = useState(false);
+  return (
+    <>
+      <div className="segmented" role="group" aria-label="Journal source">
+        <button className={`segmented-item ${!demo ? 'active' : ''}`} aria-pressed={!demo} onClick={() => setDemo(false)}>Paper</button>
+        <button className={`segmented-item ${demo ? 'active' : ''}`} aria-pressed={demo} onClick={() => setDemo(true)}>MT5 demo</button>
+      </div>
+      {demo ? <DemoJournal /> : <PaperJournal />}
+    </>
+  );
+}
+
+function PaperJournal() {
   const [currentPage, setCurrentPage] = useState(0);
   const [selectedInstrument, setSelectedInstrument] = useState<InstrumentSymbol | 'ALL'>('ALL');
 
