@@ -2,9 +2,8 @@
 import { Bell } from 'lucide-react';
 import { useEffect, useState, useRef } from 'react';
 import useSWR from 'swr';
-import { api } from '../lib/api';
+import { api, getCookie, API_URL } from '../lib/api';
 import { signedOut } from '../lib/mt5';
-import { useKillSwitch, usePaperAccount, useRiskLimits } from '../lib/hooks';
 
 type Feed = {
   minutes: number;
@@ -41,85 +40,63 @@ export function Notifications({ owner, path }: { owner: string; path: string }) 
   const [now, setNow] = useState(0);
   const [ended, end] = useState(false);
 
-  const key = 'atc.inbox.' + owner;
-  const [read, mark] = useState<string[]>(() => {
-    if (typeof window === 'undefined') return [];
-    try {
-      const ids: unknown = JSON.parse(sessionStorage.getItem(key) ?? '[]');
-      return Array.isArray(ids) ? ids.filter((x) => typeof x === 'string') : [];
-    } catch {
-      return [];
-    }
-  });
+  type Item = {
+    _id: string;
+    title: string;
+    category: string;
+    detail: string;
+    href: string;
+    created: number;
+    expires: number;
+    read: boolean;
+  };
+  const url = '/api/v1/mt5/inbox';
   const feed = useSWR(
-    ended ? null : ['notifications', owner],
-    () => api.get<Feed>('/api/v1/mt5/notifications'),
+    ended ? null : [url, owner],
+    () => api.get<{ items: Item[]; partial: boolean; incomplete: boolean }>(url),
     { refreshInterval: 30000, errorRetryInterval: 30000 },
   );
-  const risk = useKillSwitch(),
-    account = usePaperAccount(),
-    limits = useRiskLimits();
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     dialog.current?.close();
   }, [path]);
   useEffect(() => {
     const stop = () => end(true);
     window.addEventListener(signedOut, stop);
-    const tick = () => setNow(Date.now() / 1000);
+    const tick = () => setNow(Date.now());
     tick();
-    const timer = setInterval(tick, 10000);
+    const timer = setInterval(tick, 5000);
     return () => {
       clearInterval(timer);
       window.removeEventListener(signedOut, stop);
     };
   }, []);
   if (ended) return null;
-  const items: Notice[] = [];
-  function warn(id: string, title: string, detail: string, href = '/paper') {
-    items.push({ id, group: 'Risk', title, detail, href });
-  }
-  if (risk.data?.enabled)
-    warn(
-      'halt' + risk.data.updatedAt,
-      'Kill switch active',
-      risk.data.reason || 'Review risk settings',
-      '/settings',
-    );
-  const a = account.data;
-  if (a?.valuationStale)
-    warn('stale', 'Paper valuation stale', 'Check prices before reviewing P&L.');
-  if (a && a.equity <= 0) warn('equity', 'Paper equity depleted', 'Review account exposure.');
-  if (
-    a &&
-    limits.data &&
-    a.openPositions !== undefined &&
-    a.openPositions >= limits.data.maxPositions
-  )
-    warn('positions', 'Position limit reached', a.openPositions + ' open paper positions');
-  if (feed.data && !feed.error) {
-    items.push(...news(feed.data, now));
-    for (const s of feed.data.alerts)
-      items.push({
-        id: s.id,
-        group: 'M5 · ' + s.kind,
-        title: s.name + ' · Rim ' + s.rim,
-        detail: stamp(s.time),
-        href: '/analysis#mt5?' + new URLSearchParams({ device: s.deviceId, setup: s.id }),
-      });
-  }
-  const count = items.filter((x) => !read.includes(x.id)).length;
+  const items = (feed.data?.items ?? []).map((i) => ({
+    ...i,
+    id: i._id,
+    group: i.category + ' · ' + stamp(i.created / 1000) + (i.expires <= now ? ' · History' : ''),
+    unread: !i.read && i.expires > now,
+  }));
+  const count = items.filter((i) => i.unread).length;
   function seen(ids: string[]) {
-    const next = [...new Set([...ids, ...read])].slice(0, 200);
-    mark(next);
-    try {
-      sessionStorage.setItem(key, JSON.stringify(next));
-    } catch {
-      /* Read state remains in memory when storage is unavailable. */
-    }
+    if (!ids.length) return;
+    setFailed(false);
+    void fetch(API_URL + url + '/read', {
+      method: 'POST',
+      credentials: 'include',
+      keepalive: true,
+      headers: { 'content-type': 'application/json', 'x-csrf-token': getCookie('atc_csrf') ?? '' },
+      body: JSON.stringify({ ids }),
+    })
+      .then((r) => {
+        if (!r.ok) throw Error();
+        return feed.mutate();
+      })
+      .catch(() => setFailed(true));
   }
-  const missing =
-    feed.error || account.error || risk.error || limits.error || feed.data?.incomplete;
-  const loading = feed.isLoading || risk.isLoading || account.isLoading || limits.isLoading;
+  const missing = feed.error || feed.data?.partial || feed.data?.incomplete;
+  const loading = feed.isLoading;
   return (
     <>
       <button
@@ -153,7 +130,8 @@ export function Notifications({ owner, path }: { owner: string; path: string }) 
         ) : (
           feed.data?.incomplete && <p>Calendar coverage incomplete or stale. Verify news times.</p>
         )}
-        {(risk.error || account.error || limits.error) && <p>Risk checks incomplete.</p>}
+        {feed.data?.partial && <p>Some account or journal checks are unavailable.</p>}
+        {failed && <p>Unable to mark read. Retry.</p>}
         {!items.length && !loading && !missing && (
           <p>No recent setup alerts or current warnings.</p>
         )}
@@ -161,7 +139,7 @@ export function Notifications({ owner, path }: { owner: string; path: string }) 
           <a
             key={i.id}
             href={i.href}
-            data-unread={!read.includes(i.id)}
+            data-unread={i.unread}
             onClick={() => {
               seen([i.id]);
               dialog.current?.close();
