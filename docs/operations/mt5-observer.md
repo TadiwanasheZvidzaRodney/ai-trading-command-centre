@@ -1,6 +1,6 @@
-# ATC Observer 0.3.0
+# ATC Observer 0.5.0
 
-This demo EA runs locally by default. Optional HTTPS uploads send observations only. There are no trading or remote control functions. The web dashboard will not update yet. One chart instance samples the latest broker quote every three seconds. Samples cannot reconstruct tick history.
+This demo EA runs locally by default. Optional HTTPS uploads send observations only. There are no trading or remote control functions. The account-wide demo journal requires separate opt-in below. One chart instance samples the latest broker quote every three seconds. Samples cannot reconstruct tick history.
 
 ## Install on a demo terminal
 
@@ -71,7 +71,7 @@ Deploy the API and shared schema before updating MT5. The previous strict valida
 
 When a demo quote is available, the Observer reads the contract, tick size, profitable and losing tick values, allowed volume range and step, stop and freeze levels, and base, profit, margin and account currencies. A changed specification changes the delivery key, even for an unchanged tick. Missing properties suppress the broker block. The latest accepted message replaces the previous specification, including clearing it when absent. The quote may remain visible as historical context. Unsupported currency codes, inconsistent grids or invalid values require investigation before sizing.
 
-In MT5 connections, expand **Broker specs & demo risk**. The inputs stay in local component state. No account balance is collected. Use the account currency for equity and round-trip commission per lot, quote price units for entry-to-stop distance and whole ticks for total additional adverse slippage. Commission and slippage start at zero and must be set for cost estimates. The distance already includes spread. For a buy, measure from entry ask to exit bid. For a sell, measure from entry bid to exit ask. The remaining distance after spread must be positive and meet the reported stop level in points.
+In MT5 connections, expand **Broker specs & demo risk**. The inputs stay in local component state. The risk calculator uses manual inputs even if the demo journal is enabled. Use the account currency for equity and round-trip commission per lot, quote price units for entry-to-stop distance and whole ticks for total additional adverse slippage. Commission and slippage start at zero and must be set for cost estimates. The distance already includes spread. For a buy, measure from entry ask to exit bid. For a sell, measure from entry bid to exit ask. The remaining distance after spread must be positive and meet the reported stop level in points.
 
 The preview multiplies the number of adverse ticks including slippage by the loss tick value per lot, then adds commission per lot. It floors the budget divided by this loss to the volume step, caps at the maximum, and rechecks the estimated loss. A minimum lot above budget is rejected. Freeze level is displayed for reference. There is no margin, liquidity, aggregate exposure, swap, order permission or gap simulation. The preview cannot authorise trades or alter paper sizing. A current quote does not independently verify the broker's conversion rate.
 
@@ -83,3 +83,19 @@ The preview multiplies the number of adverse ticks including slippage by the los
 - To roll back, disable uploads or restore the 0.2.0 EA before reverting the API. Keep the device credential local.
 
 [MT5 symbol property reference](https://www.mql5.com/en/docs/constants/environment_state/marketinfoconstants) · [Stop level and spread conventions](https://www.mql5.com/en/book/automation/symbols/symbols_spreads_levels)
+
+## Demo journal · 0.5.0
+
+**Sharing is off by default.** EnableJournal shares the entire bound demo account, including other symbols, all available deals, deposits, withdrawals, positions, currency, balance, equity and margin. The EA sends a SHA-256 pseudonym derived from server and login. Treat that value and statement data as private. Login, server, comments, customer names and credentials are excluded from the journal body. Local quote exports never contain the journal.
+
+1. Deploy the API with session auth, MT5_OBSERVER_ENABLED, a writable MongoDB replica set and the mt5_statement index. Install the Experts file and the complete include directory (Delivery, History and Journal). Compile and verify ordinary uploads on one dedicated demo device first.
+2. Set EnableUpload and EnableJournal true only after reviewing the scope. Candle uploads are independent. Use a new pairing to switch accounts. Do not run two observers against the same account at once.
+3. Open Journal → MT5 demo and choose the device. Use Refresh journal to load the latest stored snapshot. Check its UTC timestamp even when quotes are connected. Deal times are broker wall times. Page through deals in groups of 50. Changes during pagination can shift page boundaries.
+4. Compare the terminal history count and individual tickets with a statement from the same period. Net change sums signed profit, commission, swap and fee across every stored deal, including balance operations. Net cash flow sums DEAL_TYPE_BALANCE profit. Neither value represents trading performance. Credit operations, missing opening history and broker adjustments can cause discrepancies. Open positions come directly from the snapshot and floating profit is excluded from deal totals.
+5. Turn EnableJournal off to stop journal uploads. Revoking a device stops all future writes. Stored data remains available to the owner. Paper balances and analytics remain independent.
+
+### Recovery and acceptance checks
+
+The device posts to /api/v1/mt5/journal. The owner reads /api/v1/mt5/devices/{id}/journal?page=0. A transaction fences the stream, credential and sequence, replaces the device snapshot and upserts deals by owner, account and ticket. Only the latest snapshot is retained. The EA reselects terminal history, sends up to 24 deals with a four-deal overlap and advances on an exact receipt. Transient failures retry the same bytes. A restart or observed disconnect triggers a full rescan. Restart manually after older corrections or a missed short disconnect. Missing historical rows are never inferred or deleted. Large histories may take time to scan. More than 64 positions, unsupported symbols or unreadable properties stop progress until resolved. Check the EA panel and restart after fixing a permanent rejection.
+
+Before rollout, record the MetaEditor build and compile diagnostics. On isolated demo accounts compare a deposit, partial close, signed fees, swap, netting reversal and two hedged positions with broker exports. Disconnect during upload, reconnect, restart and verify unique ticket counts, amounts, open position IDs and an unchanged paper balance. Verify that disabling sharing stops journal requests and switching to an unbound account blocks collection.
