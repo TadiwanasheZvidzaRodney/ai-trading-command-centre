@@ -95,7 +95,7 @@ function Rounds({ id, owner }: { id: string; owner: string }) {
   const index = selected < 0 || selected >= groups.length ? groups.length - 1 : selected;
   const rows = groups[index] ?? [];
   const reviewed = rows.filter((t) => t.review);
-  const rated = rows.filter((t) => t.netR != null);
+  const rated = rows.filter((t) => t.netR !== null);
   const rate = (n: number, d: number) => (d ? Math.round((n * 100) / d) + '%' : '—');
   return (
     <>
@@ -164,7 +164,7 @@ function Rounds({ id, owner }: { id: string; owner: string }) {
               <br />
               <span>
                 Fees {Number(t.fees)} · Swap {Number(t.swap)} ·{' '}
-                {t.netR == null ? 'R unknown' : t.netR.toFixed(2) + 'R'}
+                {t.netR === null ? 'R unknown' : t.netR.toFixed(2) + 'R'}
               </span>
               <br />
               <span>

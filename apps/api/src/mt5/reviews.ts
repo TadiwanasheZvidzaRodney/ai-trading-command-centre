@@ -71,7 +71,7 @@ export async function report(
     ...book,
     trades: book.trades.map((t, i) => {
       const offset = offsets.get(t.symbol + '/' + times[i]);
-      const utc = offset == null ? null : t.opened - offset * 60000;
+      const utc = offset === undefined || offset === null ? null : t.opened - offset * 60000;
       const news = utc === null ? 'calendar unavailable' : gate(utc / 1000);
       const note = byId.get(t.id);
       return {
