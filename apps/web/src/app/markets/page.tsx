@@ -1,5 +1,7 @@
 'use client';
 
+import { ResearchSource } from '@/components/mt5/ResearchSource';
+
 import {
   summarizeCandles,
   type CandleSeries,
@@ -336,6 +338,10 @@ function CandleTable({ series, precision }: { series: CandleSeries; precision: n
 }
 
 export default function MarketsPage() {
+  return <ResearchSource><ReferencePage /></ResearchSource>;
+}
+
+function ReferencePage() {
   const instruments = useInstruments();
   const quotes = useMarketQuotes();
   const providers = useProviders();
@@ -368,7 +374,7 @@ export default function MarketsPage() {
   const error = quotes.error ?? instruments.error;
 
   return (
-    <div className="page">
+    <>
       <section className="hero">
         <div>
           <span className="pill accent">Trading workspace</span>
@@ -588,6 +594,6 @@ export default function MarketsPage() {
           </section>
         </div>
       </div>
-    </div>
+    </>
   );
 }

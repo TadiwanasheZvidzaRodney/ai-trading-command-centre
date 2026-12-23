@@ -1,3 +1,4 @@
+import { research } from './research.js';
 import { readHistory, saveHistory } from './history.js';
 import { mt5SnapshotSchema, mt5Frame, mt5HistoryBatch } from '@atc/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -61,6 +62,16 @@ export function registerMt5Routes(app: FastifyInstance, db: Db) {
           return result;
         });
       }
+      scope.get('/devices/:id/research', async (r) => {
+        const user = owner(r);
+        const query = z
+          .strictObject({
+            timeframe: mt5Frame,
+            limit: z.coerce.number().int().min(1).max(500).default(200),
+          })
+          .parse(r.query);
+        return research(db, service, user, id(r), query.timeframe, query.limit);
+      });
       scope.get('/devices/:id/candles', async (r) => {
         const user = owner(r),
           deviceId = id(r);
