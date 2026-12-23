@@ -1,5 +1,5 @@
 #property strict
-#property version "0.50"
+#property version "1.00"
 #property description "ATC Observer 0.5.0 | demo only | optional HTTPS"
 
 input long   ExpectedDemoLogin = 0;

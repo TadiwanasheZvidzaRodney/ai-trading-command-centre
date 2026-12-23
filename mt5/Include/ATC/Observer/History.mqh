@@ -5,7 +5,7 @@ int AtcWindowStart(int oldest)
    return oldest>48 ? oldest-47 : 1;
 }
 
-bool AtcBarReceipt(string body,string prefix,long &revision,long &through)
+bool AtcBarReceipt(string body,string prefix,long &revision,long &acceptedThrough)
 {
    if(StringFind(body,prefix)!=0) return false;
    string fields=StringSubstr(body,StringLen(prefix));
@@ -18,6 +18,6 @@ bool AtcBarReceipt(string body,string prefix,long &revision,long &through)
    long rev=StringToInteger(left),stamp=StringToInteger(right);
    if((rev==0)!=(stamp==0)) return false;
    revision=rev;
-   through=stamp;
+   acceptedThrough=stamp;
    return true;
 }
