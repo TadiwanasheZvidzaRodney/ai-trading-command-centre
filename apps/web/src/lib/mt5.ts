@@ -65,7 +65,7 @@ export function connection(d: Device, elapsed: number, cached: boolean) {
         : fresh
           ? 'Fresh quote'
           : 'Stale quote';
-  return { status, price, fresh, receipt: age(receipt), tick: age(tick) };
+  return { state, status, price, fresh, receipt: age(receipt), tick: age(tick) };
 }
 
 // Use exact point units rather than subtracting floating-point prices.

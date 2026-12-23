@@ -1,5 +1,7 @@
 'use client';
 
+import { ResearchSource } from '@/components/mt5/ResearchSource';
+
 import type { InstrumentSymbol, Timeframe } from '@atc/shared';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
@@ -17,6 +19,10 @@ const TIMEFRAMES: readonly Timeframe[] = ['1h', '4h', '1d', '1wk'];
 const LOOKBACK_OPTIONS = [100, 200, 500];
 
 export default function AnalysisPage() {
+  return <ResearchSource technical><ReferencePage /></ResearchSource>;
+}
+
+function ReferencePage() {
   const [selected, setSelected] = useState<InstrumentSymbol>('XAU/USD');
   const [timeframe, setTimeframe] = useState<Timeframe>('1h');
   const [lookback, setLookback] = useState(200);
@@ -43,7 +49,7 @@ export default function AnalysisPage() {
   };
 
   return (
-    <div className="page">
+    <>
       <section className="hero">
         <div>
           <span className="pill accent">Technical Analysis</span>
@@ -266,6 +272,6 @@ export default function AnalysisPage() {
           </div>
         </div>
       </div>
-    </div>
+    </>
   );
 }

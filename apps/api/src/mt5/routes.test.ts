@@ -49,10 +49,25 @@ function database() {
       return { matchedCount: 1 };
     }),
   };
+  const bars: Row[] = [];
+  const history = {
+    find: vi.fn((q: Row) => ({
+      sort: ({ openUtc }: { openUtc: number }) => ({
+        limit: (limit: number) => ({
+          toArray: async () =>
+            bars
+              .filter(match(q))
+              .sort((a, b) => openUtc * (Number(a.openUtc) - Number(b.openUtc)))
+              .slice(0, limit),
+        }),
+      }),
+    })),
+  };
   const db = {
-    collection: (name: string) => (name === 'mt5_devices' ? collection : {}),
+    collection: (name: string) =>
+      name === 'mt5_devices' ? collection : name === 'mt5_candles' ? history : {},
   } as unknown as Db;
-  return { db, collection, rows };
+  return { db, collection, rows, bars, history };
 }
 
 let app: FastifyInstance;
@@ -309,4 +324,72 @@ it('limits history checkpoints to the paired device and reads to the owner', asy
   expect((await app.inject({ url, headers: device })).statusCode).toBe(401);
   expect((await app.inject({ url, headers: { cookie: 'atc_session=bob' } })).statusCode).toBe(404);
   expect((await app.inject({ url: url + '&limit=999', headers: owner })).statusCode).toBe(400);
+});
+
+describe('MT5 research source', () => {
+  it('restricts access and fails closed without active history', async () => {
+    const { path, device, send, history } = await streaming();
+    const url = prefix + path + '/research?timeframe=M1';
+    const get = (headers: Record<string, string>) => app.inject({ url, headers });
+    expect((await get(device)).statusCode).toBe(401);
+    expect((await get({ cookie: 'atc_session=bob' })).statusCode).toBe(404);
+    expect((await app.inject({ url: url + '&limit=501', headers: owner })).statusCode).toBe(400);
+    expect((await get(owner)).statusCode).toBe(503);
+    await send();
+    expect((await get(owner)).statusCode).toBe(503);
+    expect(history.find).not.toHaveBeenCalled();
+  });
+  it('scopes latest bars, aligns indicators, reports gaps and rejects offline feeds', async () => {
+    const { path, id, bars, rows, send, collection } = await streaming();
+    await send();
+    const through = Math.floor(Date.now() / 60000) * 60 - 60;
+    const progress = { through, basis: 'bid', revision: 1 };
+    rows[0]!.history = { M1: progress };
+    const bar = {
+      ownerId: 'alice',
+      deviceId: id,
+      timeframe: 'M1',
+      symbol: sample.symbol,
+      basis: 'bid',
+      digits: 2,
+      revision: 1,
+      open: '3000.00',
+      high: '3002.00',
+      low: '2999.00',
+      close: '3001.00',
+      tickVolume: '230',
+    };
+    for (let i = 0; i < 110; i++) if (i !== 1) bars.push({ ...bar, openUtc: through - i * 60 });
+    for (const extra of [
+      { ownerId: 'bob' },
+      { deviceId: 'other' },
+      { symbol: 'GC=F' },
+      { timeframe: 'H1' },
+    ])
+      bars.push({ ...bar, ...extra, openUtc: through - 60 });
+    const get = () =>
+      app.inject({ url: prefix + path + '/research?timeframe=M1&limit=100', headers: owner });
+    const res = await get();
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    const { series, datasetId, analysis } = res.json();
+    expect(series).toMatchObject({
+      provider: { id: 'mt5' },
+      proxy: false,
+      timeframe: '1m',
+      gaps: [{ missing: 1, expected: false }],
+    });
+    expect(series.candles).toHaveLength(100);
+    expect(series.candles[0].time).toBe((through - 6000) * 1000);
+    expect(analysis.current_candle.timestamp).toBe(through * 1000);
+    expect(analysis.indicators.sma_50).toHaveLength(100);
+    expect((await get()).json().datasetId).toBe(datasetId);
+    progress.revision++;
+    expect((await get()).json().datasetId).not.toBe(datasetId);
+    const before = structuredClone(rows[0]!);
+    await send({ terminalConnected: false, tick: undefined, sequence: 2 });
+    collection.findOne.mockResolvedValueOnce(before);
+    expect((await get()).statusCode).toBe(503);
+    expect((await get()).statusCode).toBe(503);
+  });
 });
