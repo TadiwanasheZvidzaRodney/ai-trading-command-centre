@@ -1,3 +1,4 @@
+import { registerPush } from './push.js';
 import type { Db } from 'mongodb';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { CalendarService } from '@atc/economic-calendar';
@@ -60,6 +61,7 @@ export function registerInbox(
   paper: PaperTradingService,
   enabled: boolean,
 ) {
+  const deliver = registerPush(app, db, enabled);
   const service = new ObserverService(db);
   const scanner = new Scanner(db, service, calendar, paper.riskConfig.eventBlackoutMinutes);
   const owners = db.collection<{ _id: string; since: number }>('mt5_inbox_owners');
@@ -250,6 +252,7 @@ export function registerInbox(
         for await (const owner of owners.find({})) {
           try {
             await refresh(owner._id);
+            await deliver(owner._id);
           } catch {
             app.log.warn('Observer notification refresh failed');
           }

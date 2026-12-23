@@ -38,12 +38,13 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(async () =>
-        (await caches.match(OFFLINE_URL)) ??
-        new Response('Offline. Reconnect to load the trading workspace.', {
-          status: 503,
-          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-        }),
+      fetch(request).catch(
+        async () =>
+          (await caches.match(OFFLINE_URL)) ??
+          new Response('Offline. Reconnect to load the trading workspace.', {
+            status: 503,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+          }),
       ),
     );
     return;
@@ -61,4 +62,27 @@ self.addEventListener('fetch', (event) => {
       return response;
     }),
   );
+});
+
+self.addEventListener('push', (event) => {
+  const item = event.data?.json();
+  if (!item || !Number.isFinite(item.expires) || item.expires <= Date.now()) return;
+  const url = new URL(item.href, self.location.origin);
+  if (url.origin !== self.location.origin) return;
+  event.waitUntil(
+    self.registration.showNotification(item.title, {
+      body: 'Open Command Centre to check current status.',
+      icon: '/icon-192.png',
+      tag: item.tag || 'atc-test',
+      data: { href: url.href, expires: item.expires },
+    }),
+  );
+});
+self.addEventListener('notificationclick', (event) => {
+  const { href, expires } = event.notification.data;
+  event.notification.close();
+  const url = new URL(href, self.location.origin);
+  if (url.origin === self.location.origin) {
+    event.waitUntil(self.clients.openWindow(expires > Date.now() ? url.href : '/'));
+  }
 });

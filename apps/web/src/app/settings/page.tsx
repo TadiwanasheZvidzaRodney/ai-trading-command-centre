@@ -1,5 +1,6 @@
 'use client';
 
+import { PushSettings } from '@/components/mt5/PushSettings';
 import { AlertTriangle, Server } from 'lucide-react';
 import Link from 'next/link';
 import { MarketDataReadiness } from '@/components/MarketDataReadiness';
@@ -33,6 +34,9 @@ export default function SettingsPage() {
 
   return (
     <div className="page">
+      {auth.data?.mode === 'session' && auth.data.authenticated && auth.data.user && (
+        <PushSettings key={auth.data.user.id} owner={auth.data.user.id} />
+      )}
       <div className="grid grid-2">
         <section className="card">
           <div className="card-header">
@@ -67,9 +71,7 @@ export default function SettingsPage() {
                 <tr>
                   <td>Authentication</td>
                   <td>
-                    <span
-                      className={`badge ${info.data?.authMode === 'disabled' ? 'warn' : 'ok'}`}
-                    >
+                    <span className={`badge ${info.data?.authMode === 'disabled' ? 'warn' : 'ok'}`}>
                       {info.data?.authMode ?? '—'}
                     </span>
                   </td>
@@ -118,8 +120,8 @@ export default function SettingsPage() {
             </table>
           </div>
           <div className="card-footer">
-            Provider keys are read from server environment variables only. Missing keys show
-            as <code>not_configured</code>; there is no mock fallback.
+            Provider keys are read from server environment variables only. Missing keys show as{' '}
+            <code>not_configured</code>; there is no mock fallback.
           </div>
         </section>
       </div>
