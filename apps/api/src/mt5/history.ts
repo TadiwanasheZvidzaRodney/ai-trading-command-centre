@@ -5,7 +5,7 @@ import { AppError, ForbiddenError, ValidationError } from '../errors.js';
 import type { Device } from './service.js';
 
 export type Checkpoint = HistoryProgress & { digest: string };
-type Candle = HistoryBatch['bars'][number] & {
+export type Candle = HistoryBatch['bars'][number] & {
   ownerId: string;
   deviceId: string;
   symbol: string;
