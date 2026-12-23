@@ -63,9 +63,29 @@ function database() {
       }),
     })),
   };
+  const books = new Map<string, Row>();
+  const challenges = {
+    findOne: async ({ _id }: { _id: string }) => books.get(_id),
+    replaceOne: async (
+      { _id, revision }: { _id: string; revision: number },
+      row: Row,
+      { upsert }: { upsert: boolean },
+    ) => {
+      if (books.has(_id) && upsert) throw { code: 11000 };
+      if (!upsert && books.get(_id)?.revision !== revision) return { matchedCount: 0 };
+      books.set(_id, row);
+      return { matchedCount: 1 };
+    },
+  };
   const db = {
     collection: (name: string) =>
-      name === 'mt5_devices' ? collection : name === 'mt5_candles' ? history : {},
+      name === 'mt5_challenges'
+        ? challenges
+        : name === 'mt5_devices'
+          ? collection
+          : name === 'mt5_candles'
+            ? history
+            : {},
   } as unknown as Db;
   return { db, collection, rows, bars, history };
 }
@@ -122,6 +142,42 @@ describe('MT5 session and device boundary', () => {
     await setup(false);
     expect((await post('/devices', owner, pairing)).statusCode).toBe(404);
   });
+  it('isolates the challenge by session and rejects stale, duplicate or oversized submissions', async () => {
+    const { device } = await paired();
+    const route = '/challenge';
+    const url = prefix + route;
+    const t = {
+      ticket: '123',
+      strategy: 'cup',
+      netR: -1,
+      risk: true,
+      news: true,
+      setup: false,
+      note: '',
+    };
+    const book = { revision: 0, trades: [t] };
+    expect((await app.inject({ url: prefix + '/notifications', headers: device })).statusCode).toBe(
+      401,
+    );
+    expect((await post(route, device, book)).statusCode).toBe(401);
+    expect((await post(route, owner, { revision: 0, trades: [t, t] })).statusCode).toBe(400);
+    expect(
+      (
+        await post(route, owner, {
+          revision: 0,
+          trades: Array.from({ length: 31 }, (_, i) => ({ ...t, ticket: String(i + 1) })),
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect((await post(route, owner, book)).statusCode).toBe(200);
+    expect((await post(route, owner, book)).statusCode).toBe(409);
+    expect((await app.inject({ url, headers: owner })).body).toContain('cup');
+    expect((await app.inject({ url, headers: { cookie: 'atc_session=bob' } })).body).not.toContain(
+      'cup',
+    );
+    expect((await post(route, owner, { revision: 1, trades: [] })).statusCode).toBe(200);
+    expect((await post(route, owner, { revision: 1, trades: [t] })).statusCode).toBe(409);
+  });
   it('restricts setup alerts and replay to the owner session', async () => {
     const { device, path } = await paired();
     const route = path + '/atc-001';
@@ -140,7 +196,9 @@ describe('MT5 session and device boundary', () => {
     expect((await post('/journal', device)).statusCode).toBe(400);
     const url = prefix + path + '/journal';
     expect((await app.inject({ url, headers: device })).statusCode).toBe(401);
-    expect((await app.inject({ url, headers: { cookie: 'atc_session=bob' } })).statusCode).toBe(404);
+    expect((await app.inject({ url, headers: { cookie: 'atc_session=bob' } })).statusCode).toBe(
+      404,
+    );
     expect((await app.inject({ url, headers: owner })).json()).toEqual({ snapshot: null });
   });
   it('enforces owner, CSRF, and write-only credentials', async () => {

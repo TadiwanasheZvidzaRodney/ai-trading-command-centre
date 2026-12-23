@@ -1,3 +1,4 @@
+import { readChallenge, saveChallenge } from './challenge.js';
 import type { CalendarService } from '@atc/economic-calendar';
 import { Scanner } from './scanner.js';
 import { journalBatch, readJournal, saveJournal } from './journal.js';
@@ -63,6 +64,12 @@ export function registerMt5Routes(
         return reply.code(201).send(created);
       });
       scope.get('/devices', async (r) => service.list(owner(r)));
+      scope.get('/challenge', async (r) => readChallenge(db, owner(r)));
+      scope.post('/challenge', async (r) => saveChallenge(db, owner(r), r.body));
+      scope.get('/notifications', async (r) => {
+        const user = owner(r);
+        return scanner.inbox(user, await service.list(user));
+      });
       scope.get('/devices/:id/status', async (r) => service.read(owner(r), id(r)));
       for (const action of ['rotate', 'revoke']) {
         scope.post('/devices/:id/' + action, async (r) => {

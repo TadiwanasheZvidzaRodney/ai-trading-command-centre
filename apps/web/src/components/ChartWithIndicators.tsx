@@ -1,5 +1,6 @@
 'use client';
 
+import { annotate, type Pattern } from './mt5/annotations';
 import type { CandleSeries, Timeframe } from '@atc/shared';
 import type { TechnicalIndicators } from '@atc/technical-analysis';
 import type { IChartApi, ISeriesApi, UTCTimestamp } from 'lightweight-charts';
@@ -26,11 +27,13 @@ function isIntraday(timeframe: Timeframe): boolean {
 }
 
 export function ChartWithIndicators({
+  setup,
   series,
   technical,
   pricePrecision,
   tickSize,
 }: {
+  setup?: Pattern;
   series: CandleSeries;
   technical: TechnicalIndicators | null;
   pricePrecision: number;
@@ -71,9 +74,8 @@ export function ChartWithIndicators({
     let resizeObserver: ResizeObserver | null = null;
 
     async function mount() {
-      const { CandlestickSeries, HistogramSeries, LineSeries, createChart } = await import(
-        'lightweight-charts'
-      );
+      const lib = await import('lightweight-charts');
+      const { CandlestickSeries, HistogramSeries, LineSeries, createChart } = lib;
       if (cancelled || !container) return;
 
       chart = createChart(container, {
@@ -82,8 +84,7 @@ export function ChartWithIndicators({
         layout: {
           background: { color: 'transparent' },
           textColor: '#94a3b8',
-          fontFamily:
-            'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
           fontSize: 11,
         },
         grid: {
@@ -149,9 +150,7 @@ export function ChartWithIndicators({
             time: Math.floor(candle.time / 1000) as UTCTimestamp,
             value: candle.volume ?? 0,
             color:
-              candle.close >= candle.open
-                ? 'rgba(34, 197, 94, 0.32)'
-                : 'rgba(239, 68, 68, 0.32)',
+              candle.close >= candle.open ? 'rgba(34, 197, 94, 0.32)' : 'rgba(239, 68, 68, 0.32)',
           })),
         );
       }
@@ -370,6 +369,7 @@ export function ChartWithIndicators({
       }
 
       chart.timeScale().fitContent();
+      annotate(chart, candleSeries, lib, series.candles, setup);
 
       resizeObserver = new ResizeObserver((entries) => {
         const entry = entries[0];
@@ -404,7 +404,7 @@ export function ChartWithIndicators({
       chart?.remove();
       chart = null;
     };
-  }, [series, technical, pricePrecision, tickSize, toggles]);
+  }, [setup, series, technical, pricePrecision, tickSize, toggles]);
 
   if (series.candles.length === 0) {
     return (

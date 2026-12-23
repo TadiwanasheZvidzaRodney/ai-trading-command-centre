@@ -14,7 +14,9 @@ import { PatternsPanel } from '../PatternsPanel';
 import { StructurePanel } from '../StructurePanel';
 import styles from './connections.module.css';
 
+import type { Pattern } from './annotations';
 type Dataset = {
+  setups?: Pattern[];
   datasetId: string;
   symbol: string;
   basis: 'bid' | 'last';
@@ -30,9 +32,14 @@ export function ResearchSource({
   children: ReactNode;
   technical?: boolean;
 }) {
+  const [target, setTarget] = useState('');
   const [broker, setBroker] = useState(false);
   useEffect(() => {
-    const sync = () => setBroker(window.location.hash === '#mt5');
+    const sync = () => {
+      const [source, params] = window.location.hash.split('?');
+      setBroker(source === '#mt5');
+      setTarget(params ?? '');
+    };
     sync();
     window.addEventListener('hashchange', sync);
     return () => window.removeEventListener('hashchange', sync);
@@ -49,6 +56,7 @@ export function ResearchSource({
               aria-pressed={broker === Boolean(i)}
               className={'segmented-item' + (broker === Boolean(i) ? ' active' : '')}
               onClick={() => {
+                setTarget('');
                 setBroker(Boolean(i));
                 window.history.replaceState(
                   window.history.state,
@@ -62,11 +70,15 @@ export function ResearchSource({
           ))}
         </div>
       </div>
-      {broker ? <Session technical={technical} /> : children}
+      {broker ? (
+        <Session key={target} target={new URLSearchParams(target)} technical={technical} />
+      ) : (
+        children
+      )}
     </div>
   );
 }
-function Session({ technical }: { technical: boolean }) {
+function Session({ target, technical }: { target: URLSearchParams; technical: boolean }) {
   const { data, error } = useAuthStatus();
   if (!data && !error) return <p role="status">Checking session…</p>;
   if (error || data?.mode !== 'session' || !data.authenticated || !data.user)
@@ -75,13 +87,23 @@ function Session({ technical }: { technical: boolean }) {
         MT5 charts require a signed-in session. <Link href="/login">Sign in</Link>
       </p>
     );
-  return <Workspace key={data.user.id} owner={data.user.id} technical={technical} />;
+  return (
+    <Workspace target={target} key={data.user.id} owner={data.user.id} technical={technical} />
+  );
 }
-export function Workspace({ owner, technical }: { owner: string; technical: boolean }) {
+export function Workspace({
+  target,
+  owner,
+  technical,
+}: {
+  target?: URLSearchParams;
+  owner: string;
+  technical: boolean;
+}) {
   const { devices, error, elapsed, refresh } = useDevices();
-  const [selected, select] = useState('');
+  const [selected, select] = useState(target?.get('device') ?? '');
   const [tf, setFrame] = useState<Mt5Frame>('M5');
-  const [limit, setLimit] = useState(200);
+  const [limit, setLimit] = useState(target?.has('setup') ? 500 : 200);
   const active = devices?.filter((d) => d.state !== 'revoked') ?? [];
   const device = active.find((d) => d.id === selected);
   const checkpoint = device?.history?.[tf];
@@ -171,6 +193,7 @@ export function Workspace({ owner, technical }: { owner: string; technical: bool
               limit,
               checkpoint.revision,
             ])}
+            initial={selected === target?.get('device') ? target.get('setup') : null}
             device={device}
             tf={tf}
             limit={limit}
@@ -182,17 +205,20 @@ export function Workspace({ owner, technical }: { owner: string; technical: bool
   );
 }
 function WindowView({
+  initial,
   device,
   tf,
   limit,
   technical,
 }: {
+  initial: string | null;
   device: Device;
   tf: Mt5Frame;
   limit: number;
   technical: boolean;
 }) {
   const [data, setData] = useState<Dataset | null>(null);
+  const [choice, choose] = useState(initial);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const { id, symbol } = device;
@@ -251,7 +277,14 @@ function WindowView({
     );
   if (!data) return <p role="status">Loading closed candles…</p>;
   const { series, analysis, digits } = data;
-  const props = { series, pricePrecision: digits, tickSize: 10 ** -digits };
+  const patterns = data.setups ?? [];
+  const setup = patterns.find((s) => s.id === choice);
+  const props = {
+    ...(setup ? { setup } : {}),
+    series,
+    pricePrecision: digits,
+    tickSize: 10 ** -digits,
+  };
   return (
     <>
       <div className={styles.row}>
@@ -266,6 +299,36 @@ function WindowView({
       </p>
       {series.gaps.length > 0 && (
         <p role="alert">{series.gaps.length} unverified gaps. Missing bars are excluded.</p>
+      )}
+      {tf === 'M5' && (
+        <div className="pattern-control">
+          <label className="field">
+            Cup &amp; handle · {patterns.length} found
+            <select
+              className="select"
+              value={choice ?? ''}
+              onChange={(e) => choose(e.target.value)}
+            >
+              <option value="">Full chart</option>
+              {choice && !setup && <option value={choice}>Setup outside current data</option>}
+              {patterns.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.kind} · {new Date(s.time * 1000).toISOString().slice(5, 16).replace('T', ' ')}{' '}
+                  UTC · {s.rim}
+                </option>
+              ))}
+            </select>
+          </label>
+          {setup && (
+            <span>
+              Rim {setup.rim.toFixed(digits)} · Handle {setup.band} · {setup.context}. Pattern only.
+              News checks are separate.
+            </span>
+          )}
+          {choice && !setup && (
+            <span role="status">This setup could not be reproduced in these bars.</span>
+          )}
+        </div>
       )}
       {technical && analysis ? (
         <>

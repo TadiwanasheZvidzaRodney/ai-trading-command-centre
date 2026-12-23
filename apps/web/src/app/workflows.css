@@ -1,0 +1,147 @@
+.inbox-trigger {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 44px;
+  height: 44px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  flex: none;
+}
+.inbox-trigger b {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 11px;
+  padding: 2px 5px;
+  border-radius: 14px;
+}
+.inbox {
+  margin: auto max(10px, 3vw) auto auto;
+  width: min(400px, 94vw);
+  max-height: 85dvh;
+  padding: 16px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  border-radius: 18px;
+}
+.inbox::backdrop {
+  background: #0009;
+}
+.inbox > div,
+.session-row,
+.pattern-control,
+.review-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.inbox > a,
+.session-row,
+.review-row {
+  border-top: 1px solid var(--border);
+  padding: 14px 0;
+}
+.inbox > a {
+  display: grid;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+.inbox > a:hover {
+  background: var(--panel-2);
+}
+.inbox small,
+.inbox span,
+.session-row span,
+.pattern-control span,
+.review-row span {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.inbox [data-unread='true'] small,
+.session-row b,
+.review-stats strong {
+  color: var(--accent);
+}
+.inbox [data-unread='true'] small:before {
+  content: '● ';
+  font-size: 11px;
+}
+.inbox p {
+  color: #ffcb75;
+}
+.pattern-control {
+  background: var(--panel-2);
+  padding: 12px;
+  border-radius: 10px;
+}
+.pattern-control label,
+.pattern-control select {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 650px) {
+  .desk-head:has(.inbox-trigger) .desk-clock {
+    display: none;
+  }
+  .desk-head h1 {
+    overflow-wrap: anywhere;
+    font-size: 17px;
+  }
+  .desk-head .desk-status {
+    white-space: normal;
+  }
+}
+.challenge,
+.challenge form,
+.review-stats {
+  display: grid;
+  gap: 14px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.challenge progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.review-stats,
+.challenge form {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr));
+}
+.review-stats div {
+  background: var(--panel-2);
+  border-radius: 10px;
+  padding: 14px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.review-stats strong {
+  display: block;
+  font-size: 22px;
+  margin-top: 6px;
+}
+.challenge form > div {
+  grid-column: 1/-1;
+}
+.challenge label {
+  min-height: 44px;
+  align-content: center;
+}
+.challenge .input {
+  width: 100%;
+  margin-top: 6px;
+}
+.challenge input[type='checkbox'] {
+  accent-color: var(--accent);
+  width: 18px;
+  height: 18px;
+  vertical-align: middle;
+}

@@ -1,5 +1,6 @@
 'use client';
 
+import { Sessions } from '@/components/Sessions';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -273,6 +274,7 @@ export default function OverviewPage() {
             </h2>
             <Agenda />
           </section>
+          <Sessions />
           <Link className="btn btn-primary desk-plan" href="/planner">
             <Target size={18} />
             Plan a trade

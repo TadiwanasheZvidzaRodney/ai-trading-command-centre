@@ -4,6 +4,7 @@ import { AppShell } from '@/components/AppShell';
 import { PwaRegister } from '@/components/PwaRegister';
 import './globals.css';
 import './mobile-enhancements.css';
+import './workflows.css';
 
 export const metadata: Metadata = {
   title: 'AI Trading Command Centre',

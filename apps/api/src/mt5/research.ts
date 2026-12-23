@@ -1,3 +1,5 @@
+import { scan } from './atc001.js';
+import { alertId } from './scanner.js';
 import { createHash } from 'node:crypto';
 import { frameSeconds, type CandleSeries, type Mt5Frame } from '@atc/shared';
 import { TechnicalAnalysisService } from '@atc/technical-analysis';
@@ -117,6 +119,13 @@ export async function research(
       .digest('hex');
     return {
       datasetId,
+      setups:
+        tf === 'M5'
+          ? scan(series.candles.map((c) => ({ ...c, time: c.time / 1000 })))
+              .filter((s) => s.reason === 'setup' && s.kind !== 'breakout20')
+              .reverse()
+              .map((s) => ({ ...s, id: alertId(owner, id, s) }))
+          : [],
       symbol,
       basis: last.basis,
       digits: last.digits,
