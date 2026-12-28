@@ -140,3 +140,32 @@ test('metrics are realized R in exit order, null when no evidence', () => {
   assert.equal(r.profitFactor, 1);
   assert.equal(summarize([]).expectancyR, null);
 });
+
+test('configurable stop and target respect broker tick grid; frozen defaults unchanged', async () => {
+  const r = await run([tick(0, 100), tick(1000, 120)], {
+    config: { ...config, stopBufferTicks: 3, targetR: 1.25 },
+  });
+  const row = r.results[0];
+  assert.equal(row.stopPrice, 92);
+  assert.equal(row.targetPrice, 115);
+  assert.equal(row.exitPrice, 114);
+  await assert.rejects(run([tick(0, 100)], { config: { ...config, targetR: 0 } }), /targetR/);
+  await assert.rejects(
+    run([tick(0, 100)], { config: { ...config, stopBufferTicks: 0 } }),
+    /stopBufferTicks/,
+  );
+});
+
+test('signal windows filter independent ledgers without bypassing tick validation', async () => {
+  const ticks = [tick(0, 100), tick(1000, 120)];
+  const c = { ...config, signalWindow: { fromUtc: t + 300, untilUtc: t + 600 } };
+  const r = await run(ticks, { config: c });
+  assert.equal(r.results.length, 0);
+  assert.equal(r.firstTickMs, m);
+  assert.equal(r.lastTickMs, m + 1000);
+  await assert.rejects(run([tick(0, 101)], { config: c }), /anchor bid mismatch/);
+  const included = await run(ticks, {
+    config: { ...config, signalWindow: { fromUtc: t, untilUtc: t + 300 } },
+  });
+  assert.equal(included.results.length, 1);
+});

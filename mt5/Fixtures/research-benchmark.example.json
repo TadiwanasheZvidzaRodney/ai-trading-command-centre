@@ -1,0 +1,24 @@
+{
+  "splitUtc": 1797638400,
+  "baseline": {
+    "mode": "exploratory",
+    "delayMs": 250,
+    "slippageTicks": 1,
+    "maxSpreadTicks": 50,
+    "maxGapMs": 60000,
+    "commissionPerOunce": 0.05,
+    "newsBlackoutMinutes": 30,
+    "costAssumptions": "Illustrative USD per ounce round-trip commission and adverse tick slippage; not verified broker costs.",
+    "offsetEvidence": null,
+    "tickEvidence": null,
+    "costEvidence": null,
+    "calendar": null
+  },
+  "thresholds": {
+    "minClosedPerPartition": 30,
+    "minObservedDays": 30,
+    "minProfitFactor": 1.2,
+    "maxDrawdownR": 10,
+    "maxUnresolvedFraction": 0.05
+  }
+}

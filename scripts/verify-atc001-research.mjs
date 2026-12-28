@@ -22,7 +22,7 @@ export function csv(text, header) {
     return fields;
   });
 }
-function expected(bars) {
+export function expected(bars) {
   return bars.flatMap((b, i) =>
     scan(bars.slice(Math.max(0, i - 120), i + 1))
       .filter((e) => e.time === b.time + 300)
@@ -76,7 +76,7 @@ export function validateBars(rows) {
     return { time, open, high, low, close };
   });
 }
-function fixture() {
+export function fixture() {
   const prices = [
     ...Array(130).fill(95),
     97,
