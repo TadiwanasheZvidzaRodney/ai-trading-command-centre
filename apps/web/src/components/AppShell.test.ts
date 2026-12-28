@@ -32,6 +32,13 @@ describe('workspace navigation', () => {
     expect(html).toContain('aria-current="page"');
   });
 
+  it('keeps the Strategy Lab inside the existing Research / Backtests tab', () => {
+    route.path='/backtests/strategy-lab';
+    const html=renderToStaticMarkup(createElement(AppShell,null,'strategy lab'));
+    expect(html).toContain('<h1>Research</h1>');
+    expect(html).toContain('aria-current="page" href="/backtests"');
+  });
+
   it('keeps the trading shell off the login screen', () => {
     route.path = '/login';
     expect(renderToStaticMarkup(createElement(AppShell, null, 'login form')))
