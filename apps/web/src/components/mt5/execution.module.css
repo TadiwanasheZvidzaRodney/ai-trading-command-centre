@@ -1,0 +1,133 @@
+.shell {
+  padding: clamp(16px, 2vw, 24px);
+  min-width: 0;
+}
+.panel {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.top,
+.row,
+.confirm,
+.gates li,
+.history li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.top h3,
+.gates h4,
+.panel p {
+  margin: 0;
+}
+.top h3 {
+  margin-top: 5px;
+  font-size: 20px;
+}
+.kicker {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--accent);
+  font-size: 12px;
+}
+.top :global(.badge) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 10px;
+}
+.metrics > div {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.metrics span,
+.note,
+.history time {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.metrics strong {
+  color: var(--text);
+  font-size: 15px;
+}
+.confirm {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+}
+.confirm label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1 1 260px;
+  font-size: 13px;
+}
+.confirm input {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+.row button,
+.confirm button,
+.selector select {
+  min-height: 44px;
+}
+.gates {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+.gates ul,
+.history {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.gates li,
+.history li {
+  padding: 9px 0;
+  font-size: 13px;
+  border-bottom: 1px solid var(--border);
+}
+.gates li > span:first-child {
+  flex: 1 1 150px;
+}
+.panel summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.selector {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 16px;
+  font-size: 13px;
+}
+.selector select {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 520px) {
+  .confirm button {
+    width: 100%;
+  }
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

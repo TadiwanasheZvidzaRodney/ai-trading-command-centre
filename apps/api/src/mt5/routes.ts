@@ -1,3 +1,4 @@
+import { readExecutionControl, changeExecutionControl } from './execution-control.js';
 import { report, saveReview } from './reviews.js';
 import { ledger } from './reconcile.js';
 import { readChallenge, saveChallenge } from './challenge.js';
@@ -78,6 +79,12 @@ export function registerMt5Routes(
         return scanner.inbox(user, await service.list(user));
       });
       scope.get('/devices/:id/status', async (r) => service.read(owner(r), id(r)));
+      scope.get('/devices/:id/execution-control', async (r) =>
+        readExecutionControl(db, owner(r), id(r)),
+      );
+      scope.post('/devices/:id/execution-control', { bodyLimit: 1024 }, async (r) =>
+        changeExecutionControl(db, owner(r), id(r), r.body),
+      );
       for (const action of ['rotate', 'revoke']) {
         scope.post('/devices/:id/' + action, async (r) => {
           const result = await service.change(owner(r), id(r), action === 'rotate');

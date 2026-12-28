@@ -77,15 +77,40 @@ function database() {
       return { matchedCount: 1 };
     },
   };
+  const approvals = new Map<string, Row>();
+  const shadow = {
+    findOne: async ({ _id, ownerId }: { _id: string; ownerId: string }) => {
+      const book = approvals.get(_id);
+      return book?.ownerId === ownerId ? structuredClone(book) : null;
+    },
+    replaceOne: async (
+      { _id, ownerId, revision }: { _id: string; ownerId: string; revision: number },
+      row: Row,
+      { upsert }: { upsert: boolean },
+    ) => {
+      const book = approvals.get(_id);
+      if (upsert && book) throw { code: 11000 };
+      if (upsert) {
+        approvals.set(_id, structuredClone(row));
+        return { matchedCount: 0, upsertedCount: 1 };
+      }
+      if (book?.ownerId !== ownerId || book?.revision !== revision)
+        return { matchedCount: 0, upsertedCount: 0 };
+      approvals.set(_id, structuredClone(row));
+      return { matchedCount: 1, upsertedCount: 0 };
+    },
+  };
   const db = {
     collection: (name: string) =>
-      name === 'mt5_challenges'
-        ? challenges
-        : name === 'mt5_devices'
-          ? collection
-          : name === 'mt5_candles'
-            ? history
-            : {},
+      name === 'mt5_shadow_approvals'
+        ? shadow
+        : name === 'mt5_challenges'
+          ? challenges
+          : name === 'mt5_devices'
+            ? collection
+            : name === 'mt5_candles'
+              ? history
+              : {},
   } as unknown as Db;
   return { db, collection, rows, bars, history };
 }
@@ -485,5 +510,100 @@ describe('MT5 research source', () => {
     collection.findOne.mockResolvedValueOnce(before);
     expect((await get()).statusCode).toBe(503);
     expect((await get()).statusCode).toBe(503);
+  });
+});
+
+describe('MT5 shadow review approval', () => {
+  const approval = { action: 'approve', revision: 0, confirmation: 'SHADOW REVIEW ONLY' };
+  it('isolates approvals by owner and rejects credentials, CSRF or an execution grant', async () => {
+    const { path, device, send } = await streaming();
+    await send();
+    const route = path + '/execution-control';
+    const other = { ...owner, cookie: 'atc_session=bob; atc_csrf=x' };
+    const get = (headers: Record<string, string> = owner) =>
+      app.inject({ url: prefix + route, headers });
+    expect((await get(device)).statusCode).toBe(401);
+    expect((await get(other)).statusCode).toBe(404);
+    expect((await post(route, device, approval)).statusCode).toBe(401);
+    expect((await post(route, other, approval)).statusCode).toBe(404);
+    expect((await post(route, { cookie: owner.cookie }, approval)).statusCode).toBe(403);
+    expect((await post(route, owner, { ...approval, executionAllowed: true })).statusCode).toBe(
+      400,
+    );
+    expect((await post(route, owner, { ...approval, confirmation: 'LIVE' })).statusCode).toBe(400);
+    const res = await get();
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.json()).toMatchObject({
+      approvalState: 'none',
+      canApprove: true,
+      executionAllowed: false,
+      remoteActivation: false,
+      researchQualified: false,
+      localExecutorVerified: false,
+      revision: 0,
+    });
+    expect(res.body).not.toMatch(/credential|verifier|ownerId/);
+  });
+  it('applies optimistic concurrency, expires after 24 hours and keeps revocation possible offline', async () => {
+    const { path, send } = await streaming();
+    await send();
+    const route = path + '/execution-control';
+    const read = () => app.inject({ url: prefix + route, headers: owner });
+    const [a, b] = await Promise.all([post(route, owner, approval), post(route, owner, approval)]);
+    expect([a.statusCode, b.statusCode].sort()).toEqual([200, 409]);
+    const approved = (await read()).json();
+    expect(approved).toMatchObject({
+      approvalState: 'approved',
+      revision: 1,
+      executionAllowed: false,
+    });
+    expect(
+      Date.parse(approved.lastDecision.expiresAtUtc) - Date.parse(approved.lastDecision.atUtc),
+    ).toBe(86400000);
+    vi.mocked(Date.now).mockReturnValue(Date.now() + 16000);
+    expect((await read()).json()).toMatchObject({
+      approvalState: 'unavailable',
+      canApprove: false,
+    });
+    vi.mocked(Date.now).mockReturnValue(Date.now() + 86400000);
+    expect((await read()).json()).toMatchObject({ approvalState: 'expired', canApprove: false });
+    expect((await post(route, owner, { ...approval, revision: 1 })).statusCode).toBe(409);
+    expect((await post(route, owner, { action: 'revoke', revision: 1 })).json()).toMatchObject({
+      approvalState: 'revoked',
+      revision: 2,
+      executionAllowed: false,
+    });
+    expect((await read()).json().history.map((d: { action: string }) => d.action)).toEqual([
+      'approve',
+      'revoke',
+    ]);
+  });
+  it('fences an old approval after credential rotation and refuses approval without a fresh observer', async () => {
+    const { path, send } = await streaming();
+    const route = path + '/execution-control';
+    expect((await post(route, owner, approval)).statusCode).toBe(409);
+    await send();
+    expect((await post(route, owner, approval)).statusCode).toBe(200);
+    expect((await post(path + '/rotate', owner)).statusCode).toBe(200);
+    const result = await app.inject({ url: prefix + route, headers: owner });
+    expect(result.json()).toMatchObject({
+      approvalState: 'invalidated',
+      canApprove: false,
+      executionAllowed: false,
+    });
+    expect((await post(route, owner, { ...approval, revision: 1 })).statusCode).toBe(409);
+  });
+  it('invalidates a review when the Observer replaces its stream', async () => {
+    const { path, device, send } = await streaming();
+    await send();
+    const route = path + '/execution-control';
+    expect((await post(route, owner, approval)).statusCode).toBe(200);
+    vi.mocked(Date.now).mockReturnValue(Date.now() + 61000);
+    expect((await post('/streams', device, { nonce: 'abcdef0123456789' })).statusCode).toBe(200);
+    expect((await app.inject({ url: prefix + route, headers: owner })).json()).toMatchObject({
+      approvalState: 'invalidated',
+      canApprove: false,
+      executionAllowed: false,
+    });
   });
 });
