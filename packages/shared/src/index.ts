@@ -14,3 +14,4 @@ export * from './data-policy';
 export * from './mt5';
 export * from './mt5-risk';
 export * from './mt5-history';
+export * from './mt5-execution';

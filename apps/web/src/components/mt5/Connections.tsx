@@ -5,6 +5,7 @@ import { ArrowUpRight, Plus, Radio, RefreshCw, MonitorSmartphone } from 'lucide-
 import { useAuthStatus } from '../../lib/hooks';
 import { connection, spread, type Device } from '../../lib/mt5';
 import { BrokerRisk } from './BrokerRisk';
+import { ExecutionControl } from './ExecutionControl';
 import { DeviceDialog, type Action } from './DeviceDialog';
 import { useDevices } from './useDevices';
 import styles from './connections.module.css';
@@ -157,7 +158,7 @@ export function DeviceCard({
   );
 }
 
-function Workspace({ compact }: { compact: boolean }) {
+function Workspace({ compact, owner }: { compact: boolean; owner: string }) {
   const { devices, error, elapsed, refresh } = useDevices();
   const [action, setAction] = useState<Action | null>(null);
   const close = useCallback(() => setAction(null), []);
@@ -238,6 +239,9 @@ function Workspace({ compact }: { compact: boolean }) {
           />
         ))}
       </div>
+      {!compact && devices && devices.length > 0 && (
+        <ExecutionControl devices={devices} owner={owner} elapsed={elapsed} cached={!!error} />
+      )}
       {!compact && (
         <details className="card card-body">
           <summary>How to connect MT5</summary>
@@ -276,5 +280,5 @@ export function Connections({ compact = false }: { compact?: boolean }) {
         Sign in to manage MT5
       </Link>
     );
-  return <Workspace key={data.user.id} compact={compact} />;
+  return <Workspace key={data.user.id} compact={compact} owner={data.user.id} />;
 }
