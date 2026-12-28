@@ -1,3 +1,4 @@
+import { previewShadowRisk } from './shadow-risk.js';
 import { readExecutionControl, changeExecutionControl } from './execution-control.js';
 import { report, saveReview } from './reviews.js';
 import { ledger } from './reconcile.js';
@@ -79,6 +80,9 @@ export function registerMt5Routes(
         return scanner.inbox(user, await service.list(user));
       });
       scope.get('/devices/:id/status', async (r) => service.read(owner(r), id(r)));
+      scope.post('/devices/:id/shadow-risk', { bodyLimit: 1024 }, async (r) =>
+        previewShadowRisk(db, owner(r), id(r), r.body),
+      );
       scope.get('/devices/:id/execution-control', async (r) =>
         readExecutionControl(db, owner(r), id(r)),
       );
