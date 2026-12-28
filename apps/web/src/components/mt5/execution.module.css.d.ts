@@ -1,4 +1,5 @@
 declare const styles: {
+  readonly riskFields: string;
   readonly shell: string;
   readonly panel: string;
   readonly top: string;

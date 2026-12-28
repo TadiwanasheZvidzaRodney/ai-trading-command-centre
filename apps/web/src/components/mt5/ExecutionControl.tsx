@@ -12,6 +12,7 @@ import {
 import { api, ApiError } from '../../lib/api';
 import { connection, type Device } from '../../lib/mt5';
 import styles from './execution.module.css';
+import { ShadowRisk } from './ShadowRisk';
 
 const gates = {
   'historical-evidence': 'Historical clock, tick, news and cost evidence',
@@ -316,6 +317,12 @@ export function ExecutionControl({
         owner={owner}
         deviceFresh={connection(chosen, elapsed, cached).fresh}
         cached={cached}
+      />
+      <ShadowRisk
+        key={chosen.id + ':risk'}
+        deviceId={chosen.id}
+        deviceFresh={connection(chosen, elapsed, cached).fresh}
+        accountCurrency={chosen.broker?.accountCurrency}
       />
     </section>
   );

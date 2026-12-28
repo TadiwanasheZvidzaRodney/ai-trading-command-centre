@@ -607,3 +607,108 @@ describe('MT5 shadow review approval', () => {
     });
   });
 });
+
+describe('MT5 account-bound shadow risk', () => {
+  const broker = {
+    baseCurrency: 'XAU',
+    profitCurrency: 'USD',
+    marginCurrency: 'USD',
+    accountCurrency: 'USD',
+    contractSize: '100',
+    tickSize: '0.01',
+    tickValueLoss: '1',
+    tickValueProfit: '0.9',
+    volumeMin: '0.01',
+    volumeMax: '50',
+    volumeStep: '0.01',
+    stopsLevel: 10,
+    freezeLevel: 5,
+  };
+  const assumptions = {
+    riskPct: '1',
+    stopPrice: '2998.35',
+    roundTripCostsPerLot: '7',
+    adverseSlippageTicks: '2',
+  };
+  async function ready() {
+    const p = await streaming();
+    expect((await p.send({ broker })).statusCode).toBe(200);
+    const journal = {
+      generation: p.payload.generation,
+      received: new Date(Date.now()).toISOString(),
+      snapshot: {
+        observedAtUtc: new Date(Date.now()).toISOString(),
+        currency: 'USD',
+        balance: '1000.00000000',
+        equity: '950.00000000',
+        margin: '0.00000000',
+        freeMargin: '950.00000000',
+        positions: [],
+      },
+    };
+    const row = p.rows[0];
+    if (!row) throw new Error('Expected device row');
+    row.journal = journal;
+    return { ...p, row, journal, route: p.path + '/shadow-risk' };
+  }
+  it('uses account snapshot server-side, returns no order authority and does not write', async () => {
+    const { route, collection, device } = await ready();
+    const before = collection.updateOne.mock.calls.length;
+    const res = await post(route, owner, assumptions);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.json()).toMatchObject({
+      side: 'long',
+      executionAllowed: false,
+      marginVerified: false,
+      costsVerified: false,
+      pendingOrdersVerified: false,
+      dailyLossVerified: false,
+      result: { kind: 'estimate', capital: '950', lots: '0.04', loss: '8.36' },
+    });
+    expect(collection.updateOne.mock.calls.length).toBe(before);
+    expect((await post(route, device, assumptions)).statusCode).toBe(401);
+    expect(
+      (await post(route, { ...owner, cookie: 'atc_session=bob; atc_csrf=x' }, assumptions))
+        .statusCode,
+    ).toBe(404);
+    expect((await post(route, { cookie: owner.cookie }, assumptions)).statusCode).toBe(403);
+    expect((await post(route, owner, { ...assumptions, equity: '100000' })).statusCode).toBe(400);
+    expect((await post(route, owner, { ...assumptions, riskPct: 'bad' })).statusCode).toBe(400);
+  });
+  it('fails closed on missing, stale or foreign generation account snapshot', async () => {
+    const { route, row, journal } = await ready();
+    row.journal = undefined;
+    expect((await post(route, owner, assumptions)).json().result).toMatchObject({
+      code: 'journal-unavailable',
+    });
+    row.journal = { ...journal, generation: journal.generation + 1 };
+    expect((await post(route, owner, assumptions)).json().result).toMatchObject({
+      code: 'journal-unavailable',
+    });
+    row.journal = { ...journal, received: new Date(Date.now() - 61000).toISOString() };
+    expect((await post(route, owner, assumptions)).json().result).toMatchObject({
+      code: 'journal-unavailable',
+    });
+    row.journal = journal;
+    vi.mocked(Date.now).mockReturnValue(Date.now() + 16000);
+    expect((await post(route, owner, assumptions)).json().result).toMatchObject({
+      code: 'quote-unavailable',
+    });
+  });
+  it('blocks mismatched currency, exposure and revoked devices', async () => {
+    const { route, row, journal, path } = await ready();
+    row.journal = { ...journal, snapshot: { ...journal.snapshot, currency: 'EUR' } };
+    expect((await post(route, owner, assumptions)).json().result).toMatchObject({
+      code: 'currency-mismatch',
+    });
+    row.journal = { ...journal, snapshot: { ...journal.snapshot, margin: '1.00000000' } };
+    expect((await post(route, owner, assumptions)).json().result).toMatchObject({
+      code: 'existing-exposure',
+    });
+    await post(path + '/revoke', owner);
+    expect((await post(route, owner, assumptions)).json().result).toMatchObject({
+      code: 'quote-unavailable',
+    });
+  });
+});
