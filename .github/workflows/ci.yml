@@ -53,8 +53,13 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror mt5/Tests/research.cpp -o "$RUNNER_TEMP/atc-research-parity"
           node scripts/verify-atc001-research.mjs --native "$RUNNER_TEMP/atc-research-parity"
 
+      - name: Verify MT5 shadow executor safety
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror mt5/Tests/shadow.cpp -o "$RUNNER_TEMP/atc-shadow"
+          "$RUNNER_TEMP/atc-shadow"
+
       - name: Verify historical tick execution simulation
-        run: node --test scripts/atc001-tick-simulation.test.mjs scripts/atc001-benchmark.test.mjs scripts/atc001-benchmark-cli.test.mjs scripts/atc001-archive.test.mjs
+        run: node --test scripts/atc001-tick-simulation.test.mjs scripts/atc001-benchmark.test.mjs scripts/atc001-benchmark-cli.test.mjs scripts/atc001-archive.test.mjs scripts/verify-atc-shadow.test.mjs
 
       - name: Prepare isolated integration test dependencies
         run: |
