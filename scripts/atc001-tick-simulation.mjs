@@ -14,6 +14,20 @@ export function validateConfig(c) {
   assert.ok(integer(c.maxSpreadTicks, 1, 100000), 'maxSpreadTicks');
   assert.ok(integer(c.maxGapMs, 1000, BAR_MS), 'maxGapMs');
   assert.ok(finite(c.commissionPerOunce) && c.commissionPerOunce >= 0, 'commissionPerOunce');
+  assert.ok(integer(c.stopBufferTicks ?? 1, 1, 10000), 'stopBufferTicks');
+  assert.ok(
+    finite(c.targetR ?? 2) && (c.targetR ?? 2) >= 0.25 && (c.targetR ?? 2) <= 10,
+    'targetR',
+  );
+  if (c.signalWindow !== undefined) {
+    const w = c.signalWindow;
+    assert.ok(
+      w &&
+        integer(w.fromUtc, 1, Number.MAX_SAFE_INTEGER) &&
+        integer(w.untilUtc, w.fromUtc + 1, Number.MAX_SAFE_INTEGER),
+      'signalWindow',
+    );
+  }
   assert.ok(integer(c.newsBlackoutMinutes, 0, 360), 'newsBlackoutMinutes');
   assert.ok(evidence(c.costAssumptions), 'cost assumptions required');
   for (const field of ['offsetEvidence', 'tickEvidence', 'costEvidence'])
@@ -134,6 +148,11 @@ export async function simulate({
   const at = new Map();
   const results = [];
   for (const s of signals) {
+    if (
+      config.signalWindow &&
+      (s.time < config.signalWindow.fromUtc || s.time >= config.signalWindow.untilUtc)
+    )
+      continue;
     assert.ok(
       kinds.includes(s.kind) &&
         integer(s.time, 1, Number.MAX_SAFE_INTEGER) &&
@@ -186,7 +205,7 @@ export async function simulate({
         terminal(r, 'skipped', 'spread limit');
         return;
       }
-      const stop = Math.floor(r.floor / tickSize + 1e-8) - 1;
+      const stop = Math.floor(r.floor / tickSize + 1e-8) - (config.stopBufferTicks ?? 1);
       const entry = ask + config.slippageTicks;
       if (stop <= 0 || bid <= stop || entry <= stop) {
         terminal(r, 'skipped', 'invalid entry');
@@ -198,10 +217,11 @@ export async function simulate({
       r.entryPrice = entry * tickSize;
       r.entrySpreadTicks = ask - bid;
       r.stopPrice = stop * tickSize;
-      r.targetPrice = (entry + 2 * risk) * tickSize;
+      const target = entry + Math.ceil((config.targetR ?? 2) * risk);
+      r.targetPrice = target * tickSize;
       r.entryUnits = entry;
       r.stopUnits = stop;
-      r.targetUnits = entry + 2 * risk;
+      r.targetUnits = target;
       r.riskUnits = risk;
       return;
     }
@@ -225,9 +245,11 @@ export async function simulate({
   }
   let index = 0,
     count = 0,
+    firstTickMs = null,
     previous = null;
   for await (const tick of ticks) {
     const t = tick.timeMs;
+    if (firstTickMs === null) firstTickMs = t;
     assert.ok(
       integer(t, fromMs, untilMs - 1) && (previous === null || t >= previous),
       'tick order/range',
@@ -290,6 +312,8 @@ export async function simulate({
   const eligible = results.filter((r) => r.eligibility.length === 0);
   return {
     ticks: count,
+    firstTickMs,
+    lastTickMs: previous,
     matchedAnchors: index,
     metrics: {
       exploratory: config.mode === 'exploratory' ? group(results) : null,

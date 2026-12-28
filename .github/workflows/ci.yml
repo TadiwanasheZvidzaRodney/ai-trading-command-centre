@@ -54,7 +54,7 @@ jobs:
           node scripts/verify-atc001-research.mjs --native "$RUNNER_TEMP/atc-research-parity"
 
       - name: Verify historical tick execution simulation
-        run: node --test scripts/atc001-tick-simulation.test.mjs
+        run: node --test scripts/atc001-tick-simulation.test.mjs scripts/atc001-benchmark.test.mjs scripts/atc001-benchmark-cli.test.mjs
 
       - name: Prepare isolated integration test dependencies
         run: |
