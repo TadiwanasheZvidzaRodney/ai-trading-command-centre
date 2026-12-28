@@ -36,7 +36,9 @@ int main() {
   assert(d.Path()=="/api/v1/mt5/snapshots");
   auto first=d.Next(6000,"{\"version\":1}","1a");
   assert(first=="{\"version\":1,\"streamId\":\""+id+"\",\"generation\":2,\"sequence\":1}");
-  d.Result(6000,503,"",0,0);
+  assert(AtcHttpResult(1003)==-1 && AtcHttpResult(-1)==-1);
+  for(int status:{200,301,400,401,403,409,429,503}) assert(AtcHttpResult(status)==status);
+  d.Result(6000,AtcHttpResult(1003),"",0,0);
   assert(d.Next(9000,"{}","1b")==first);
   d.Result(9000,200,ack+"1",0,0);
   assert(d.Next(23000,"{}","1a").empty());
