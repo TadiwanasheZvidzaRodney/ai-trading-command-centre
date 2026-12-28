@@ -32,6 +32,10 @@ bool AtcSettings(string origin,string token)
           AtcAllowed(StringSubstr(token,37),"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-");
 }
 
+// MT5 under Wine can return 1003 on a failed connection reuse, not an HTTP status.
+// Normalize this transport failure so all delivery lanes use bounded retry logic.
+int AtcHttpResult(int code) { return code==1003 ? -1 : code; }
+
 class AtcDelivery
 {
 private:
