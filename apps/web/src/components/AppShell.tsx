@@ -134,7 +134,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { data: auth } = useAuthStatus();
   const { data: health, error } = useHealth();
   const menu = useRef<HTMLDialogElement>(null);
-  const current = sections.find((s) => s.links.some(([url]) => url === path));
+  const isCurrent = (url: string) => path === url || (url !== '/' && path.startsWith(url + '/'));
+  const current = sections.find((s) => s.links.some(([url]) => isCurrent(url)));
   useEffect(() => {
     menu.current?.close();
   }, [path]);
@@ -216,7 +217,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {current && current.links.length > 1 && (
             <nav className="desk-tabs" aria-label={current.label}>
               {current.links.map(([url, label]) => (
-                <Link key={url} href={url} aria-current={path === url ? 'page' : undefined}>
+                <Link key={url} href={url} aria-current={isCurrent(url) ? 'page' : undefined}>
                   {label}
                 </Link>
               ))}
@@ -248,7 +249,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Link
                   key={url}
                   href={url}
-                  aria-current={path === url ? 'page' : undefined}
+                  aria-current={isCurrent(url) ? 'page' : undefined}
                   onClick={() => menu.current?.close()}
                 >
                   {label}

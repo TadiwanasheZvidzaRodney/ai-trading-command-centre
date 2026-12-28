@@ -5,6 +5,7 @@ import { AlertTriangle, FlaskConical, RefreshCw, ShieldCheck } from 'lucide-reac
 import { useMemo, useState } from 'react';
 import { api } from '@/lib/api';
 import styles from './backtests.module.css';
+import { BacktestTabs } from './BacktestTabs';
 import { reproducibilityDisclosure } from './reproducibility';
 import {
   useBacktestRun,
@@ -589,6 +590,7 @@ export default function BacktestsPage() {
 
   return (
     <div className="page">
+      <BacktestTabs active="candles" />
       <div className="grid grid-2">
         <div className="card">
           <div className="card-header">
