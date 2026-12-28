@@ -4,11 +4,13 @@ import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import console from 'node:console';
 import process from 'node:process';
+import { pathToFileURL } from 'node:url';
 import { scan } from '../apps/api/src/mt5/atc001.ts';
 
-const eventHeader = 'time,kind,reason,left,right,confirmed,origin,context,rim,floor,depth,band';
-const barHeader = 'time,open,high,low,close,tick_time_msc,bid,ask,adjacent';
-function csv(text, header) {
+export const eventHeader =
+  'time,kind,reason,left,right,confirmed,origin,context,rim,floor,depth,band';
+export const barHeader = 'time,open,high,low,close,tick_time_msc,bid,ask,adjacent';
+export function csv(text, header) {
   const [actual, ...lines] = text
     .replace(/^\uFEFF/, '')
     .trimEnd()
@@ -40,7 +42,7 @@ function expected(bars) {
       ]),
   );
 }
-function compare(bars, raw) {
+export function compare(bars, raw) {
   const want = expected(bars);
   const got = csv(eventHeader + '\n' + raw.trimEnd(), eventHeader);
   assert.equal(got.length, want.length, 'audit event count mismatch');
@@ -59,7 +61,7 @@ function compare(bars, raw) {
   return want;
 }
 
-function validateBars(rows) {
+export function validateBars(rows) {
   return rows.map((row, i) => {
     assert.ok(
       row.every((v) => v !== '' && Number.isFinite(Number(v))),
@@ -153,24 +155,26 @@ function native(executable) {
   assert.ok(!outcomes[3].some((e) => e[1] === 'breakout' && e[2] === 'setup'));
   console.log('Native detector parity passed: five datasets, ' + count + ' audit events.');
 }
-const [first, second] = process.argv.slice(2);
-if (first === '--native' && second) native(second);
-else if (first && second) {
-  const bars = validateBars(csv(readFileSync(first, 'utf8'), barHeader));
-  assert.ok(bars.length >= 121, 'At least 121 closed bars required for parity review');
-  const events = csv(readFileSync(second, 'utf8'), eventHeader);
-  const expectedEvents = compare(bars, events.map((row) => row.join(',')).join('\n'));
-  console.log(
-    'Tester export parity passed: ' +
-      bars.length +
-      ' bars, ' +
-      expectedEvents.length +
-      ' audit events.',
-  );
-  console.log(
-    'Signal parity only. Tick model, UTC mapping, news eligibility and fill/cost assumptions require independent evidence.',
-  );
-} else
-  throw new Error(
-    'Usage: node scripts/verify-atc001-research.mjs BARS.csv EVENTS.csv | --native EXECUTABLE',
-  );
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [first, second] = process.argv.slice(2);
+  if (first === '--native' && second) native(second);
+  else if (first && second) {
+    const bars = validateBars(csv(readFileSync(first, 'utf8'), barHeader));
+    assert.ok(bars.length >= 121, 'At least 121 closed bars required for parity review');
+    const events = csv(readFileSync(second, 'utf8'), eventHeader);
+    const expectedEvents = compare(bars, events.map((row) => row.join(',')).join('\n'));
+    console.log(
+      'Tester export parity passed: ' +
+        bars.length +
+        ' bars, ' +
+        expectedEvents.length +
+        ' audit events.',
+    );
+    console.log(
+      'Signal parity only. Tick model, UTC mapping, news eligibility and fill/cost assumptions require independent evidence.',
+    );
+  } else
+    throw new Error(
+      'Usage: node scripts/verify-atc001-research.mjs BARS.csv EVENTS.csv | --native EXECUTABLE',
+    );
+}
