@@ -1,0 +1,14 @@
+{
+  "mode": "exploratory",
+  "delayMs": 250,
+  "slippageTicks": 1,
+  "maxSpreadTicks": 50,
+  "maxGapMs": 60000,
+  "commissionPerOunce": 0.05,
+  "newsBlackoutMinutes": 30,
+  "costAssumptions": "Illustrative USD per ounce round-trip commission and adverse tick slippage; not verified broker costs.",
+  "offsetEvidence": null,
+  "tickEvidence": null,
+  "costEvidence": null,
+  "calendar": null
+}

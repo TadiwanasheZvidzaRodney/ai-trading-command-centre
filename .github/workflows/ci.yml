@@ -53,6 +53,9 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror mt5/Tests/research.cpp -o "$RUNNER_TEMP/atc-research-parity"
           node scripts/verify-atc001-research.mjs --native "$RUNNER_TEMP/atc-research-parity"
 
+      - name: Verify historical tick execution simulation
+        run: node --test scripts/atc001-tick-simulation.test.mjs
+
       - name: Prepare isolated integration test dependencies
         run: |
           sudo apt-get update
