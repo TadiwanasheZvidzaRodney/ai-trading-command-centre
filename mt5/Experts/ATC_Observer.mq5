@@ -57,13 +57,14 @@ int PostTelemetry(string path,string payload,string &receipt,int &retry)
    char data[],response[];
    int count=StringToCharArray(payload,data,0,WHOLE_ARRAY,CP_UTF8);
    if(count<2 || ArrayResize(data,count-1)!=count-1) return -1;
-   string headers="Content-Type: application/json\r\nX-ATC-Receipt: v1\r\n";
+   string headers="Content-Type: application/json\r\nX-ATC-Receipt: v1\r\nConnection: close\r\n";
    headers+="Authorization: Bearer "+deviceToken+"\r\n";
    string returned;
    ResetLastError();
-   int code=WebRequest("POST",apiOrigin+path,headers,1500,data,response,returned);
-
-   transportError=GetLastError();
+   // Give a fresh HTTPS connection time to complete, including TLS and receipt.
+   int rawCode=WebRequest("POST",apiOrigin+path,headers,5000,data,response,returned);
+   transportError=(rawCode==1003 ? rawCode : GetLastError());
+   int code=AtcHttpResult(rawCode);
    receipt="";
    if(code==200 && ArraySize(response)>0 && ArraySize(response)<=128)
    {
