@@ -1,4 +1,5 @@
 import { diagnostics } from './health.js';
+import { duplicateAudit } from './audit.js';
 import { registerPush } from './push.js';
 import type { Db } from 'mongodb';
 import type { FastifyInstance } from 'fastify';
@@ -207,6 +208,14 @@ export function registerInbox(
     reply.header('cache-control', 'no-store');
     return diagnostics(db, user(r), calendar, paper.riskConfig.eventBlackoutMinutes, enabled);
   });
+  app.get(
+    '/api/v1/mt5/duplicate-audit',
+    { config: { rateLimit: { max: 3, timeWindow: 60000 } } },
+    async (r, reply) => {
+      reply.header('cache-control', 'no-store');
+      return duplicateAudit(db, user(r));
+    },
+  );
   app.get('/api/v1/mt5/inbox', async (r, reply) => {
     reply.header('cache-control', 'no-store');
     const ownerId = user(r);

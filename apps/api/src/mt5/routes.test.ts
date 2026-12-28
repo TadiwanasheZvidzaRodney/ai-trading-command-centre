@@ -144,6 +144,9 @@ describe('MT5 session and device boundary', () => {
   });
   it('isolates the challenge by session and rejects stale, duplicate or oversized submissions', async () => {
     const { device } = await paired();
+    expect(
+      (await app.inject({ url: prefix + '/duplicate-audit', headers: device })).statusCode,
+    ).toBe(401);
     const route = '/challenge';
     const url = prefix + route;
     const t = {
