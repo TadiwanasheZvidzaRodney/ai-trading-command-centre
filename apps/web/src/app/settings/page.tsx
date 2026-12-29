@@ -1,5 +1,6 @@
 'use client';
 
+import { ResearchSummaries } from '@/components/hybrid/ResearchSummaries';
 import { SystemHealth } from '@/components/mt5/SystemHealth';
 import { PushSettings } from '@/components/mt5/PushSettings';
 import { AlertTriangle, Server } from 'lucide-react';
@@ -39,6 +40,7 @@ export default function SettingsPage() {
         <>
           {' '}
           <SystemHealth owner={auth.data.user.id} />{' '}
+          <ResearchSummaries key={auth.data.user.id} />
           <details>
             <summary>Push notifications</summary>
             <PushSettings key={auth.data.user.id} owner={auth.data.user.id} />
@@ -166,3 +168,4 @@ export default function SettingsPage() {
     </div>
   );
 }
+
