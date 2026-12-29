@@ -38,6 +38,20 @@ ShadowGate ShadowLocalGate(ShadowInput &s)
    if(!s.historyAdjacent) return SHADOW_HISTORY_GAP;
    return SHADOW_LOCAL_OK;
 }
+// A terminal emergency requires operator review and a fresh session tag.
+bool ShadowEmergency(ShadowInput &s)
+{
+   return !s.enabled || !s.demo || !s.binding || !s.connected || !s.clockVerified || s.exposurePresent;
+}
+string ShadowEmergencyReason(ShadowInput &s)
+{
+   if(!s.enabled) return "shadow disabled";
+   if(!s.demo || !s.binding) return "demo/account binding changed";
+   if(!s.connected) return "terminal disconnected";
+   if(!s.clockVerified) return "clock unverified";
+   if(s.exposurePresent) return "existing account exposure";
+   return "unknown emergency";
+}
 // Deliberately no approval override, order request, or execution branch.
 ShadowGate ShadowDecision(ShadowInput &s)
 {

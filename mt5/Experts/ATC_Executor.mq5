@@ -1,6 +1,6 @@
 #property strict
 #property version "1.00"
-#property description "ATC Executor 0.1.0: shadow-only demo safety and audit; no broker orders"
+#property description "ATC Executor 0.2.0: shadow-only demo safety and audit; no broker orders"
 #include <ATC/Research/ATC001.mqh>
 #include <ATC/Executor/ShadowGuard.mqh>
 
@@ -38,7 +38,15 @@ bool ValidTag(string tag)
 }
 void StopShadow(string reason)
 {
+   if(stopped) return;
    stopped=true;
+   // Use the last known bar reference, not an unverified wall-clock timestamp.
+   if(journal!=INVALID_HANDLE && seen>0)
+   {
+      if(FileWrite(journal,"ATC-SHADOW/1","halt","",(long)seen-BrokerUtcOffsetMinutes*60,"","","","","blocked","emergency halt",reason)==0)
+         Print("ATC Shadow halt audit write failed; review journal manually");
+      FileFlush(journal);
+   }
    Print("ATC Shadow stopped: ",reason,"; no orders");
    Comment("ATC SHADOW | STOPPED | ",reason," | no orders");
    ExpertRemove();
@@ -69,7 +77,7 @@ int OnInit()
    FileFlush(journal);
    // Never evaluate historical or current-on-attach setups.
    seen=iTime(_Symbol,PERIOD_M5,0);
-   if(!EventSetTimer(1)) return INIT_FAILED;
+   if(seen<=0 || !EventSetTimer(1)) return INIT_FAILED;
    Comment("ATC SHADOW | DEMO | waiting for next closed M5 bar | no orders");
    Print("ATC Shadow started; all actions blocked; no orders");
    return INIT_SUCCEEDED;
@@ -100,12 +108,15 @@ void OnTimer()
    if(stopped) return;
    if(!BoundDemo()) { StopShadow("demo/account binding changed"); return; }
    ShadowInput state=Sample(true);
+   if(ShadowEmergency(state)) { StopShadow(ShadowEmergencyReason(state)); return; }
    Comment("ATC SHADOW | DEMO | ",ShadowReason(ShadowDecision(state))," | no orders");
 }
 void OnTick()
 {
    if(stopped) return;
    if(!BoundDemo()) { StopShadow("demo/account binding changed"); return; }
+   ShadowInput emergency=Sample(true);
+   if(ShadowEmergency(emergency)) { StopShadow(ShadowEmergencyReason(emergency)); return; }
    datetime current=iTime(_Symbol,PERIOD_M5,0);
    if(current<=0 || current==seen) return;
    if(seen==0) { seen=current; return; }

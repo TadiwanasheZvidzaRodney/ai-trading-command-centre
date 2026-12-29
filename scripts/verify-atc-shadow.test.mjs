@@ -47,3 +47,12 @@ test('unavailable and stale quote gates remain blocked', () => {
     );
   }
 });
+
+test('emergency halt is terminal and cannot authorize a candidate or replay', () => {
+  const halt = 'ATC-SHADOW/1,halt,,1800000000,,,,,blocked,emergency halt,terminal disconnected';
+  assert.equal(verifyShadow([body(scan, candidate, halt)]).halts, 1);
+  assert.throws(() => verifyShadow([body(scan, halt, candidate)]));
+  assert.throws(() => verifyShadow([body(scan, halt, halt)]));
+  assert.throws(() => verifyShadow([body(halt.replace('terminal disconnected', 'approved'))]));
+  assert.throws(() => verifyShadow([body(halt.replace('blocked', 'sent'))]));
+});

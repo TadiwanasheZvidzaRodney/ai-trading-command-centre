@@ -651,6 +651,48 @@ describe('MT5 account-bound shadow risk', () => {
     row.journal = journal;
     return { ...p, row, journal, route: p.path + '/shadow-risk' };
   }
+  it('reports current exposure evidence read-only without claiming protection or reconciliation', async () => {
+    const { path, row, journal, collection, device } = await ready();
+    const url = prefix + path + '/protection';
+    const before = collection.updateOne.mock.calls.length;
+    const read = () => app.inject({ method: 'GET', url, headers: owner });
+    const result = await read();
+    expect(result.statusCode, result.body).toBe(200);
+    expect(result.json()).toMatchObject({
+      executionAllowed: false,
+      brokerProtectionVerified: false,
+      pendingOrdersVerified: false,
+      shadowReconciled: false,
+      evidence: { kind: 'reported', positionCount: 0, reservedMargin: false },
+    });
+    row.journal = { ...journal, snapshot: { ...journal.snapshot, margin: '1.00000000' } };
+    expect((await read()).json().evidence).toMatchObject({
+      kind: 'reported',
+      reservedMargin: true,
+    });
+    row.journal = { ...journal, generation: journal.generation + 1 };
+    expect((await read()).json().evidence).toEqual({
+      kind: 'unavailable',
+      reason: 'journal-unavailable',
+    });
+    row.journal = journal;
+    vi.mocked(Date.now).mockReturnValue(Date.now() + 16000);
+    expect((await read()).json().evidence).toEqual({
+      kind: 'unavailable',
+      reason: 'observer-unavailable',
+    });
+    expect(collection.updateOne.mock.calls.length).toBe(before);
+    expect((await app.inject({ method: 'GET', url, headers: device })).statusCode).toBe(401);
+    expect(
+      (
+        await app.inject({
+          method: 'GET',
+          url,
+          headers: { ...owner, cookie: 'atc_session=bob; atc_csrf=x' },
+        })
+      ).statusCode,
+    ).toBe(404);
+  });
   it('uses account snapshot server-side, returns no order authority and does not write', async () => {
     const { route, collection, device } = await ready();
     const before = collection.updateOne.mock.calls.length;
