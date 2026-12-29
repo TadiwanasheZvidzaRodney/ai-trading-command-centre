@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { MongoClient } from 'mongodb';
 import { expect, it } from 'vitest';
 import { evaluateGovernance } from './governance.js';
+import { readGovernanceDiagnostics } from './governance-diagnostics.js';
+import { hashToken } from '../auth/session.js';
 import type { Observer } from './journal.js';
 
 const uri = process.env.MONGODB_TEST_URI;
@@ -104,6 +106,11 @@ it.skipIf(!uri)(
       const observers = db.collection<Observer>('mt5_devices');
       const id = randomUUID();
       await observers.insertOne(device(id, '100.00000000', time, 'a'.repeat(64), 1));
+      const missing = await readGovernanceDiagnostics(db, 'alice', id, time);
+      expect(missing.governance.record).toBe('missing');
+      expect(missing.notifications.status).toBe('unexercised');
+      expect(await db.collection('mt5_shadow_governance').countDocuments()).toBe(0);
+      expect(missing.observer.ledgerComplete).toBe(true);
       const initial = await evaluateGovernance(db, 'alice', id, calendar, 15, time);
       expect(initial.locks).toEqual([]);
       expect(initial.blocks).toContain('calendar-unavailable');
@@ -119,6 +126,50 @@ it.skipIf(!uri)(
       const books = db.collection('mt5_shadow_governance');
       expect(await books.countDocuments()).toBe(1);
       const original = await books.findOne({});
+      const target = '1'.repeat(64),
+        noticeId = hashToken(
+          JSON.stringify(['alice', 'risk', 'shadow/' + id + '/daily-observed-loss']),
+        );
+      await db.collection<{ _id: string; ownerId: string }>('mt5_push_devices').insertMany([
+        { _id: target, ownerId: 'alice' },
+        { _id: '2'.repeat(64), ownerId: 'bob' },
+      ]);
+      await db
+        .collection<{ _id: string; ownerId: string; category: string }>('mt5_notifications')
+        .insertOne({ _id: noticeId, ownerId: 'alice', category: 'risk' });
+      await db
+        .collection<{ _id: string; done: boolean; attempts: number }>('mt5_push_receipts')
+        .insertOne({ _id: hashToken(target + noticeId), done: true, attempts: 1 });
+      const diagnostic = await readGovernanceDiagnostics(db, 'alice', id, later);
+      expect(diagnostic.governance).toMatchObject({
+        record: 'observed',
+        accountUniqueIndex: 'verified',
+        revision: original?.revision,
+        locks: locked.locks,
+      });
+      expect(diagnostic.notifications).toMatchObject({
+        scopedExpected: 2,
+        matchingNotices: 1,
+        pushTargets: 1,
+        matchingReceipts: 1,
+        acceptedReceipts: 1,
+        attemptCapRespected: true,
+        status: 'observed',
+      });
+      expect(diagnostic.executionAllowed).toBe(false);
+      expect(diagnostic.localEnforcementVerified).toBe(false);
+      expect(JSON.stringify(diagnostic)).not.toContain('f'.repeat(64));
+      expect(JSON.stringify(diagnostic)).not.toContain(target);
+      await expect(readGovernanceDiagnostics(db, 'bob', id, later)).rejects.toMatchObject({
+        statusCode: 404,
+      });
+      const stale = await readGovernanceDiagnostics(db, 'alice', id, later + 120000);
+      expect(stale.observer.currentJournal).toBe(false);
+      expect(stale.observer.ledgerComplete).toBeNull();
+      expect(stale.governance.locks).toEqual(locked.locks);
+      expect(await books.findOne({})).toEqual(original);
+      expect(await db.collection('mt5_notifications').countDocuments()).toBe(1);
+      expect(await db.collection('mt5_push_receipts').countDocuments()).toBe(1);
       const newId = randomUUID();
       const recovered = later + 86400000;
       await observers.insertOne(device(newId, '110.00000000', recovered, 'c'.repeat(64), 2));

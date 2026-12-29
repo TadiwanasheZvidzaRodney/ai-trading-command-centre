@@ -237,6 +237,11 @@ describe('MT5 session and device boundary', () => {
   });
   it('restricts setup alerts and replay to the owner session', async () => {
     const { device, path } = await paired();
+    const diagnostics = prefix + path + '/governance-diagnostics';
+    expect((await app.inject({ url: diagnostics, headers: device })).statusCode).toBe(401);
+    expect(
+      (await app.inject({ url: diagnostics, headers: { cookie: 'atc_session=bob' } })).statusCode,
+    ).toBe(404);
     const route = path + '/atc-001';
     const url = prefix + route + '/alerts';
     const other = { ...owner, cookie: 'atc_session=bob; atc_csrf=x' };

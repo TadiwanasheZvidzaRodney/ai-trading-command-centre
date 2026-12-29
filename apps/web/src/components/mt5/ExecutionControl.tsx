@@ -16,6 +16,7 @@ import { ShadowRisk } from './ShadowRisk';
 import { ProtectionEvidence } from './ProtectionEvidence';
 import { Governance } from './Governance';
 import { Qualification } from './Qualification';
+import { GovernanceDiagnostics } from './GovernanceDiagnostics';
 
 const gates = {
   'historical-evidence': 'Historical clock, tick, news and cost evidence',
@@ -327,6 +328,12 @@ export function ExecutionControl({
         deviceId={chosen.id}
         owner={owner}
         fresh={connection(chosen, elapsed, cached).fresh}
+        cached={cached}
+      />
+      <GovernanceDiagnostics
+        key={chosen.id + owner + 'diagnostics'}
+        deviceId={chosen.id}
+        owner={owner}
         cached={cached}
       />
       <ProtectionEvidence

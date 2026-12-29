@@ -22,3 +22,5 @@ export * from './mt5-protection';
 export * from './mt5-governance';
 
 export * from './mt5-qualification';
+
+export * from './mt5-governance-diagnostics';

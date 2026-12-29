@@ -1,3 +1,4 @@
+import { readGovernanceDiagnostics } from './governance-diagnostics.js';
 import { evaluateGovernance } from './governance.js';
 import { readProtectionEvidence } from './protection.js';
 import { previewShadowRisk } from './shadow-risk.js';
@@ -89,6 +90,11 @@ export function registerMt5Routes(
         z.strictObject({}).parse(r.body);
         return evaluateGovernance(db, owner(r), id(r), calendar, minutes);
       });
+      scope.get(
+        '/devices/:id/governance-diagnostics',
+        { config: { rateLimit: { max: 6, timeWindow: 60000 } } },
+        async (r) => readGovernanceDiagnostics(db, owner(r), id(r)),
+      );
       scope.get('/devices/:id/protection', async (r) =>
         readProtectionEvidence(db, owner(r), id(r)),
       );
