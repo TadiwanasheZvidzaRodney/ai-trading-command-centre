@@ -14,6 +14,7 @@ import { connection, type Device } from '../../lib/mt5';
 import styles from './execution.module.css';
 import { ShadowRisk } from './ShadowRisk';
 import { ProtectionEvidence } from './ProtectionEvidence';
+import { Governance } from './Governance';
 
 const gates = {
   'historical-evidence': 'Historical clock, tick, news and cost evidence',
@@ -317,6 +318,13 @@ export function ExecutionControl({
         device={chosen}
         owner={owner}
         deviceFresh={connection(chosen, elapsed, cached).fresh}
+        cached={cached}
+      />
+      <Governance
+        key={chosen.id + ':governance'}
+        deviceId={chosen.id}
+        owner={owner}
+        fresh={connection(chosen, elapsed, cached).fresh}
         cached={cached}
       />
       <ProtectionEvidence

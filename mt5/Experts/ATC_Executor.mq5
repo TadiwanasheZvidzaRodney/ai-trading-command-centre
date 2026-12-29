@@ -1,10 +1,11 @@
 #property strict
 #property version "1.00"
-#property description "ATC Executor 0.2.0: shadow-only demo safety and audit; no broker orders"
+#property description "ATC Executor 0.3.0: shadow-only demo safety and audit; no broker orders"
 #include <ATC/Research/ATC001.mqh>
 #include <ATC/Executor/ShadowGuard.mqh>
 
 input bool EnableShadowObservation=false;
+input bool LatchEmergencyLock=false;
 input long ExpectedDemoLogin=0;
 input string ExpectedServer="";
 input string ExpectedSymbol="XAUUSD";
@@ -36,10 +37,32 @@ bool ValidTag(string tag)
    }
    return true;
 }
+// Local-only account-number scope is deliberately conservative across server names.
+// The marker is not uploaded and contains no trade instruction.
+string LockName() { return "ATC-Shadow-Lock-"+IntegerToString(ExpectedDemoLogin); }
+bool PersistSafetyLock()
+{
+   string name=LockName();
+   bool globalOk=GlobalVariableSet(name,1.0)>0;
+   GlobalVariablesFlush();
+   bool fileOk=FileIsExist(name+".txt");
+   if(!fileOk)
+   {
+      int h=FileOpen(name+".txt",FILE_WRITE|FILE_TXT|FILE_ANSI);
+      if(h!=INVALID_HANDLE)
+      {
+         fileOk=FileWriteString(h,"ATC shadow lock: manual review required")>0;
+         FileFlush(h); FileClose(h);
+      }
+   }
+   if(!fileOk || !globalOk) Print("ATC Shadow lock persistence incomplete; do not reattach before review");
+   return fileOk || globalOk;
+}
 void StopShadow(string reason)
 {
    if(stopped) return;
    stopped=true;
+   PersistSafetyLock();
    // Use the last known bar reference, not an unverified wall-clock timestamp.
    if(journal!=INVALID_HANDLE && seen>0)
    {
@@ -63,6 +86,12 @@ int OnInit()
    {
       Print("ATC Shadow requires explicit enablement, exact demo/account/symbol/M5 binding, bounded UTC evidence and unique tag");
       return INIT_PARAMETERS_INCORRECT;
+   }
+   if(LatchEmergencyLock) PersistSafetyLock();
+   if(!ShadowRestartAllowed(FileIsExist(LockName()+".txt"),GlobalVariableCheck(LockName()),LatchEmergencyLock))
+   {
+      Print("ATC Shadow persistent safety lock; manual review required; no orders");
+      return INIT_FAILED;
    }
    string path="ATC-Shadow-"+SessionTag+".csv";
    if(FileIsExist(path))

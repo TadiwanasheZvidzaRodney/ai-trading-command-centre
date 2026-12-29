@@ -30,6 +30,11 @@ int main() {
   s=good; s.exposurePresent=true; assert(ShadowEmergency(s));
   s=good; s.binding=false; assert(ShadowEmergency(s));
   s=good; s.quoteValid=false; assert(!ShadowEmergency(s)); // candidate blocked but not a terminal emergency
+  assert(ShadowRestartAllowed(false,false,false));
+  assert(!ShadowRestartAllowed(true,false,false));
+  assert(!ShadowRestartAllowed(false,true,false));
+  assert(!ShadowRestartAllowed(false,false,true));
+  assert(!ShadowRestartAllowed(true,true,false));
   assert(LifeDrills()==18);
   std::cout << "14 shadow safety and 18 synthetic lifecycle drills passed; no execution path\n";
 }

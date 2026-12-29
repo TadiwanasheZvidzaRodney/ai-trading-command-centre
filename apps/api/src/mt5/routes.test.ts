@@ -1,3 +1,5 @@
+import type { CalendarFeed } from '@atc/shared';
+import { CalendarService } from '@atc/economic-calendar';
 import { createEnv } from '@atc/config';
 import type { FastifyInstance } from 'fastify';
 import type { Db } from 'mongodb';
@@ -30,7 +32,11 @@ function database() {
   const match = (query: Row) => (row: Row) =>
     Object.entries(query).every(([key, value]) => {
       const actual =
-        key === 'last.sequence' ? ((row.last as Row | null)?.sequence ?? null) : row[key];
+        key === 'last.sequence'
+          ? ((row.last as Row | null)?.sequence ?? null)
+          : key === 'journal.digest'
+            ? (row.journal as Row | undefined)?.digest
+            : row[key];
       if (value && typeof value === 'object' && '$ne' in value) return actual !== value.$ne;
       return actual === value;
     });
@@ -102,7 +108,7 @@ function database() {
   };
   const db = {
     collection: (name: string) =>
-      name === 'mt5_shadow_approvals'
+      name === 'mt5_shadow_approvals' || name === 'mt5_shadow_governance'
         ? shadow
         : name === 'mt5_challenges'
           ? challenges
@@ -110,7 +116,9 @@ function database() {
             ? collection
             : name === 'mt5_candles'
               ? history
-              : {},
+              : name === 'mt5_deals'
+                ? { find: () => ({ limit: () => ({ toArray: async () => [] }) }) }
+                : {},
   } as unknown as Db;
   return { db, collection, rows, bars, history };
 }
@@ -651,6 +659,75 @@ describe('MT5 account-bound shadow risk', () => {
     row.journal = journal;
     return { ...p, row, journal, route: p.path + '/shadow-risk' };
   }
+  it('persists governance limits by account, rejects forged requests and retains lock after stream change', async () => {
+    vi.spyOn(CalendarService.prototype, 'getCalendar').mockRejectedValue(
+      new Error('feed unavailable'),
+    );
+    const { path, row, journal, device } = await ready();
+    const route = path + '/governance';
+    const read = () => post(route, owner);
+    const key = 'a'.repeat(64);
+    const snapshot = { ...journal.snapshot, through: 0, total: 0 };
+    row.journal = { ...journal, key, digest: 'b'.repeat(64), snapshot };
+    const first = await read();
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json()).toMatchObject({
+      executionAllowed: false,
+      locks: [],
+      evidence: { dailyObservedLossPct: '0.00', consecutiveLosses: 0 },
+    });
+    expect(first.json().blocks).toContain('calendar-unavailable');
+    const now = Date.now() + 1000;
+    vi.mocked(Date.now).mockReturnValue(now);
+    row.journal = {
+      ...journal,
+      key,
+      digest: 'c'.repeat(64),
+      received: new Date(now).toISOString(),
+      snapshot: { ...snapshot, equity: '900.00000000', observedAtUtc: new Date(now).toISOString() },
+    };
+    const locked = await read();
+    expect(locked.json().locks).toEqual(['daily-observed-loss', 'observed-drawdown']);
+    expect((await read()).json().locks).toEqual(locked.json().locks);
+    row.generation = Number(row.generation) + 1;
+    expect((await read()).json()).toMatchObject({ locks: locked.json().locks, evidence: null });
+    expect((await post(route, device)).statusCode).toBe(401);
+    expect((await post(route, { cookie: owner.cookie })).statusCode).toBe(403);
+    expect(
+      (await post(route, { ...owner, cookie: 'atc_session=bob; atc_csrf=x' })).statusCode,
+    ).toBe(404);
+    expect((await post(route, owner, { equity: '99999', clear: true })).statusCode).toBe(400);
+  });
+  it('blocks high impact USD news, exposure and an incomplete journal ledger', async () => {
+    const { path, row, journal } = await ready();
+    const now = Date.now();
+    const feed = {
+      weekStart: '2026-12-20T00:00:00Z',
+      weekEnd: '2026-12-27T00:00:00Z',
+      fetchedAt: new Date(now).toISOString(),
+      skippedCount: 0,
+      error: null,
+      events: [{ scheduledAt: new Date(now).toISOString(), currency: 'USD', impact: 'high' }],
+    } as CalendarFeed;
+    vi.spyOn(CalendarService.prototype, 'getCalendar').mockResolvedValue(feed);
+    row.journal = {
+      ...journal,
+      key: 'd'.repeat(64),
+      digest: 'e'.repeat(64),
+      snapshot: { ...journal.snapshot, margin: '1.00000000', through: 0, total: 1 },
+    };
+    const result = await post(path + '/governance', owner);
+    expect(result.statusCode, result.body).toBe(200);
+    expect(result.json().blocks).toEqual(
+      expect.arrayContaining([
+        'usd-news',
+        'exposure-present',
+        'ledger-unavailable',
+        'pending-orders-unverified',
+      ]),
+    );
+    expect(result.json().evidence).toMatchObject({ consecutiveLosses: null, reservedMargin: true });
+  });
   it('reports current exposure evidence read-only without claiming protection or reconciliation', async () => {
     const { path, row, journal, collection, device } = await ready();
     const url = prefix + path + '/protection';

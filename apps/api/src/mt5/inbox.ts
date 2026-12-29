@@ -1,3 +1,5 @@
+import { evaluateGovernance } from './governance.js';
+import { governanceNotices } from './governance-model.js';
 import { diagnostics } from './health.js';
 import { duplicateAudit } from './audit.js';
 import { registerPush } from './push.js';
@@ -118,6 +120,32 @@ export function registerInbox(
           '/mt5',
           now + 90000,
         );
+      try {
+        const governance = await evaluateGovernance(db, ownerId, d.id, calendar, feed.minutes, now);
+        for (const notice of governanceNotices(d.id, governance))
+          add(
+            'risk',
+            notice.key,
+            notice.title,
+            d.name + ' · ' + notice.detail,
+            '/mt5',
+            now + 90000,
+          );
+        if (
+          governance.blocks.some((b) =>
+            [
+              'storage-unavailable',
+              'snapshot-conflict',
+              'journal-unavailable',
+              'ledger-unavailable',
+              'account-invalid',
+            ].includes(b),
+          )
+        )
+          partial = true;
+      } catch {
+        partial = true;
+      }
       try {
         const { trades, currency } = await ledger(db, ownerId, d.id);
         const current = trades.slice(-30);
