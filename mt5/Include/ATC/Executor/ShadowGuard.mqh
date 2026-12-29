@@ -38,6 +38,11 @@ ShadowGate ShadowLocalGate(ShadowInput &s)
    if(!s.historyAdjacent) return SHADOW_HISTORY_GAP;
    return SHADOW_LOCAL_OK;
 }
+// Neither a fresh session tag nor a restart can clear a local safety lock.
+bool ShadowRestartAllowed(bool fileLocked,bool terminalLocked,bool operatorLock)
+{
+   return !fileLocked && !terminalLocked && !operatorLock;
+}
 // A terminal emergency requires operator review and a fresh session tag.
 bool ShadowEmergency(ShadowInput &s)
 {

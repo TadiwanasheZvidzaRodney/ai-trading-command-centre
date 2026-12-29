@@ -1,3 +1,4 @@
+import { evaluateGovernance } from './governance.js';
 import { readProtectionEvidence } from './protection.js';
 import { previewShadowRisk } from './shadow-risk.js';
 import { readExecutionControl, changeExecutionControl } from './execution-control.js';
@@ -84,6 +85,10 @@ export function registerMt5Routes(
       scope.post('/devices/:id/shadow-risk', { bodyLimit: 1024 }, async (r) =>
         previewShadowRisk(db, owner(r), id(r), r.body),
       );
+      scope.post('/devices/:id/governance', { bodyLimit: 1024 }, async (r) => {
+        z.strictObject({}).parse(r.body);
+        return evaluateGovernance(db, owner(r), id(r), calendar, minutes);
+      });
       scope.get('/devices/:id/protection', async (r) =>
         readProtectionEvidence(db, owner(r), id(r)),
       );
