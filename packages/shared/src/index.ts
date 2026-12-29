@@ -20,3 +20,5 @@ export * from './mt5-shadow-risk';
 export * from './mt5-protection';
 
 export * from './mt5-governance';
+
+export * from './mt5-qualification';
