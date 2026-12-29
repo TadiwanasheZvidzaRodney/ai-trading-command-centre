@@ -16,3 +16,5 @@ export * from './mt5-risk';
 export * from './mt5-history';
 export * from './mt5-execution';
 export * from './mt5-shadow-risk';
+
+export * from './mt5-protection';

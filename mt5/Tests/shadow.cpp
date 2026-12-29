@@ -5,6 +5,7 @@
 #include <string>
 using std::string;
 #include "../Include/ATC/Executor/ShadowGuard.mqh"
+#include "../Include/ATC/Executor/ShadowLifecycleDrills.mqh"
 int main() {
   const ShadowInput good{true,true,true,true,true,true,true,1000,5000,15,50,false};
   auto s=good;
@@ -23,5 +24,12 @@ int main() {
   s=good; s.exposurePresent=true; assert(ShadowDecision(s)==SHADOW_EXPOSURE_PRESENT);
   s=good; s.historyAdjacent=false; assert(ShadowDecision(s)==SHADOW_HISTORY_GAP);
   s=good; s.ageMs=5000; s.spreadTicks=50; assert(ShadowDecision(s)==SHADOW_RESEARCH_OPEN);
-  std::cout << "14 shadow safety drills passed; no execution path\n";
+  s=good; assert(!ShadowEmergency(s));
+  s.connected=false; assert(ShadowEmergency(s)); assert(ShadowEmergencyReason(s)=="terminal disconnected");
+  s=good; s.clockVerified=false; assert(ShadowEmergency(s));
+  s=good; s.exposurePresent=true; assert(ShadowEmergency(s));
+  s=good; s.binding=false; assert(ShadowEmergency(s));
+  s=good; s.quoteValid=false; assert(!ShadowEmergency(s)); // candidate blocked but not a terminal emergency
+  assert(LifeDrills()==18);
+  std::cout << "14 shadow safety and 18 synthetic lifecycle drills passed; no execution path\n";
 }

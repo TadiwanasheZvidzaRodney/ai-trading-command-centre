@@ -28,24 +28,50 @@ export function verifyShadow(exports) {
     reasons = {};
   let scans = 0,
     gaps = 0,
-    candidates = 0;
+    candidates = 0,
+    halts = 0;
   for (const body of exports) {
     let previous = 0,
       scanTime = 0,
-      activeScan = false;
+      activeScan = false,
+      halted = false;
     for (const [version, record, id, time, kind, context, rim, floor, status, local, reason] of csv(
       body,
       HEADER,
     )) {
       assert.equal(version, 'ATC-SHADOW/1');
       assert.equal(status, 'blocked', 'shadow cannot execute');
-      assert.ok(gates.includes(local), 'invalid local gate');
+      assert.ok(!halted, 'record after emergency halt');
+      assert.ok(
+        gates.includes(local) || (record === 'halt' && local === 'emergency halt'),
+        'invalid local gate',
+      );
       const t = Number(time);
       assert.ok(
         /^\d+$/.test(time) && Number.isSafeInteger(t) && t > 0 && t >= previous && t % 300 === 0,
         'invalid time/order',
       );
       previous = t;
+      if (record === 'halt') {
+        assert.equal(local, 'emergency halt');
+        assert.ok(!id && !kind && !context && !rim && !floor);
+        assert.ok(
+          [
+            'shadow disabled',
+            'demo/account binding changed',
+            'terminal disconnected',
+            'clock unverified',
+            'existing account exposure',
+            'broker clock moved backward',
+            'journal write failed',
+            'detector capacity exceeded',
+          ].includes(reason),
+          'invalid emergency reason',
+        );
+        halted = true;
+        halts++;
+        continue;
+      }
       if (record === 'gap') {
         assert.ok(
           t > scanTime &&
@@ -106,6 +132,7 @@ export function verifyShadow(exports) {
     files: exports.length,
     scans,
     gaps,
+    halts,
     candidates,
     blocked: candidates,
     reasons,
