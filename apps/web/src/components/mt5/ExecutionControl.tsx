@@ -15,6 +15,7 @@ import styles from './execution.module.css';
 import { ShadowRisk } from './ShadowRisk';
 import { ProtectionEvidence } from './ProtectionEvidence';
 import { Governance } from './Governance';
+import { Qualification } from './Qualification';
 
 const gates = {
   'historical-evidence': 'Historical clock, tick, news and cost evidence',
@@ -320,6 +321,7 @@ export function ExecutionControl({
         deviceFresh={connection(chosen, elapsed, cached).fresh}
         cached={cached}
       />
+      <Qualification key={chosen.id + ':qualification'} />
       <Governance
         key={chosen.id + ':governance'}
         deviceId={chosen.id}

@@ -59,7 +59,7 @@ jobs:
           "$RUNNER_TEMP/atc-shadow"
 
       - name: Verify historical tick execution simulation
-        run: node --test scripts/atc001-tick-simulation.test.mjs scripts/atc001-benchmark.test.mjs scripts/atc001-benchmark-cli.test.mjs scripts/atc001-archive.test.mjs scripts/verify-atc-shadow.test.mjs
+        run: node --test scripts/atc001-tick-simulation.test.mjs scripts/atc001-benchmark.test.mjs scripts/atc001-benchmark-cli.test.mjs scripts/atc001-archive.test.mjs scripts/verify-atc-shadow.test.mjs scripts/collect-atc-qualification.test.mjs
 
       - name: Prepare isolated integration test dependencies
         run: |
