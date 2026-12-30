@@ -1,3 +1,4 @@
+import { registerHybridRoutes } from './hybrid/routes.js';
 import { registerInbox } from './mt5/inbox.js';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
@@ -242,6 +243,7 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
     }
     registerMt5Routes(app, db.db, calendar, riskConfigFromEnv(env).eventBlackoutMinutes);
   }
+  if (db.db && env.AUTH_MODE === 'session') registerHybridRoutes(app, db.db);
   await registerMarketRoutes(app, { marketData });
   await registerTechnicalRoutes(app, { marketData, snapshots: analysisSnapshots });
   await registerTaskRoutes(app, { store: taskStore });
@@ -330,3 +332,4 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
 
   return app;
 }
+

@@ -54,6 +54,14 @@ jobs:
           node --check scripts/verify-local-db.mjs
           docker compose config --quiet
 
+      - name: Verify local research lake, queue and backups
+        run: |
+          python3 -m venv "$RUNNER_TEMP/atc-hybrid"
+          "$RUNNER_TEMP/atc-hybrid/bin/pip" install -r scripts/hybrid/requirements.txt
+          "$RUNNER_TEMP/atc-hybrid/bin/python" -m unittest discover -s scripts/hybrid -v
+          bash -n scripts/hybrid/install.sh
+          bash -n scripts/hybrid/backup-mongo.sh
+
       - name: Verify ATC-001 MQL5 detector parity
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror mt5/Tests/research.cpp -o "$RUNNER_TEMP/atc-research-parity"
@@ -104,3 +112,4 @@ jobs:
         run: |
           mkdir -p apps/web/.next/cache
           npm run build
+
