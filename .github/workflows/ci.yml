@@ -48,6 +48,12 @@ jobs:
 
       - run: npm run typecheck
 
+      - name: Verify local infrastructure command syntax
+        run: |
+          bash -n scripts/local-infra.sh
+          node --check scripts/verify-local-db.mjs
+          docker compose config --quiet
+
       - name: Verify ATC-001 MQL5 detector parity
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror mt5/Tests/research.cpp -o "$RUNNER_TEMP/atc-research-parity"
